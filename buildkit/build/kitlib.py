@@ -19,7 +19,7 @@ import zipfile
 from pathlib import Path
 
 CHUNK = 1024 * 1024
-USER_AGENT = "NOP-BuildKit/1.3 (+https://github.com/ChebNikit/NOP)"
+USER_AGENT = "NOP-BuildKit/1.4 (+https://github.com/ChebNikit/NOP)"
 
 
 class KitError(RuntimeError):
@@ -32,6 +32,15 @@ def log(message: str = "") -> None:
 
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def md5_file(path: Path) -> str:
+    """MD5 only for checksums that a vendor publishes in this form (not used for security decisions here)."""
+    digest = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as handle:
         for block in iter(lambda: handle.read(CHUNK), b""):
             digest.update(block)
@@ -73,7 +82,7 @@ def fetch_text(url: str, retries: int = 3) -> str:
 
 
 def download(url: str, destination: Path, sha256: str | None = None, size: int | None = None,
-             retries: int = 4, label: str = "", user_agent: str | None = None) -> Path:
+             retries: int = 4, label: str = "", user_agent: str | None = None, md5: str | None = None) -> Path:
     """Download to *destination* (resumable by restart, never half-written under the final name).
 
     When *sha256* is given the file is verified; an existing cached file with a matching hash is reused,
@@ -82,7 +91,13 @@ def download(url: str, destination: Path, sha256: str | None = None, size: int |
     destination.parent.mkdir(parents=True, exist_ok=True)
     label = label or destination.name
     if destination.is_file():
-        if sha256 is None or sha256_file(destination).lower() == sha256.lower():
+        if sha256 is not None:
+            cached_ok = sha256_file(destination).lower() == sha256.lower()
+        elif md5:
+            cached_ok = md5_file(destination).lower() == md5.lower()
+        else:
+            cached_ok = True
+        if cached_ok:
             log(f"  [cache] {label}")
             return destination
         log(f"  [cache] {label}: hash mismatch, downloading again")
@@ -93,6 +108,7 @@ def download(url: str, destination: Path, sha256: str | None = None, size: int |
         try:
             log(f"  [download {attempt}/{retries}] {label}" + (f" ({human_size(size)})" if size else ""))
             digest = hashlib.sha256()
+            md5_digest = hashlib.md5(usedforsecurity=False) if md5 else None
             done = 0
             shown = 0
             with _open(url, timeout=90, user_agent=user_agent) as response, open(partial, "wb") as out:
@@ -100,6 +116,8 @@ def download(url: str, destination: Path, sha256: str | None = None, size: int |
                 for block in iter(lambda: response.read(CHUNK), b""):
                     out.write(block)
                     digest.update(block)
+                    if md5_digest is not None:
+                        md5_digest.update(block)
                     done += len(block)
                     if total and done * 10 // total > shown:
                         shown = done * 10 // total
@@ -107,6 +125,9 @@ def download(url: str, destination: Path, sha256: str | None = None, size: int |
             if sha256 and digest.hexdigest().lower() != sha256.lower():
                 raise KitError(f"SHA-256 of {label} does not match the pinned value "
                                f"(expected {sha256}, got {digest.hexdigest()}). The file was NOT used.")
+            if md5_digest is not None and md5_digest.hexdigest().lower() != md5.lower():
+                raise KitError(f"MD5 of {label} does not match the vendor's published value "
+                               f"(expected {md5}, got {md5_digest.hexdigest()}). The file was NOT used.")
             os.replace(partial, destination)
             return destination
         except KitError:
@@ -178,10 +199,19 @@ def newest_series_version(index_json: str, series: str) -> str:
     return max(stable, key=lambda v: tuple(int(part) for part in v.split(".")))
 
 
+def mask_secrets(text: str, secrets: list[str] | None) -> str:
+    """Replace every secret (certificate password and the like) by *** so it never reaches the build log."""
+    for secret in secrets or []:
+        if secret:
+            text = text.replace(secret, "***")
+    return text
+
+
 def run(command: list[str], cwd: Path | None = None, env: dict | None = None, timeout: int = 7200,
-        check: bool = True) -> subprocess.CompletedProcess:
-    """Run a child process, stream its output into the build log and fail with its tail on error."""
-    log("  $ " + " ".join(f'"{part}"' if " " in str(part) else str(part) for part in command))
+        check: bool = True, secrets: list[str] | None = None) -> subprocess.CompletedProcess:
+    """Run a child process, stream its output into the build log and fail with its tail on error.
+    *secrets* are masked in everything that is logged or raised."""
+    log(mask_secrets("  $ " + " ".join(f'"{part}"' if " " in str(part) else str(part) for part in command), secrets))
     process = subprocess.Popen([str(part) for part in command], cwd=str(cwd) if cwd else None, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                encoding="utf-8", errors="replace")
@@ -189,7 +219,7 @@ def run(command: list[str], cwd: Path | None = None, env: dict | None = None, ti
     started = time.monotonic()
     assert process.stdout is not None
     for line in process.stdout:
-        line = line.rstrip()
+        line = mask_secrets(line.rstrip(), secrets)
         tail.append(line)
         del tail[:-40]
         if line:

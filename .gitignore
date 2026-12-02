@@ -25,6 +25,10 @@ venv/
 # Secrets and personal data - NEVER commit these
 cookies.txt
 spotify_credentials.dat
+# Code-signing certificates and their passwords (NOP_SIGN_PFX / NOP_SIGN_PFX_PASSWORD_FILE in BuildKit 1.4)
+*.pfx
+*.p12
+*.pass
 
 # Editors
 .idea/
@@ -37,7 +41,7 @@ spotify_credentials.dat
 /.build-tools/*.exe
 /.build-tools/*.nupkg
 
-# NOP BuildKit 1.2 work folders (created by buildkit\BUILD_NOP_SETUP.bat; huge, never commit)
+# NOP BuildKit work folders (created by buildkit\BUILD_NOP_SETUP.bat; huge, never commit)
 /buildkit/.build/
 /buildkit/cache/
 /buildkit/dist/

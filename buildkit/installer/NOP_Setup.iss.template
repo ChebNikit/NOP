@@ -1,9 +1,9 @@
 ﻿; ============================================================================
-;  NOP 1.3 installer (Inno Setup 6.5+).  Compiled by build\build_kit.py.
+;  NOP 1.4 installer (Inno Setup 6.5+).  Compiled by build\build_kit.py.
 ;  Defines passed by the build:  AppVersion, PayloadDir, ArtDir, OutDir, [VcRedist], [ApoInstaller, ApoFile, ApoVersion]
 ; ============================================================================
 #ifndef AppVersion
-  #define AppVersion "1.3"
+  #define AppVersion "1.4"
 #endif
 #ifndef PayloadDir
   #error PayloadDir is not defined - run BUILD_NOP_SETUP.bat instead of compiling this file by hand.
@@ -37,6 +37,12 @@ DefaultDirName={autopf}\NOP
 DefaultGroupName=NOP
 DisableProgramGroupPage=no
 DisableWelcomePage=no
+DisableDirPage=no
+#ifdef SignInstaller
+SignTool=nopsign
+SignToolRetryCount=3
+SignedUninstaller=yes
+#endif
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppLong}
 OutputDir={#OutDir}
@@ -93,6 +99,7 @@ russian.WelcomeTitle=Установка NOP
 russian.WelcomeTagline=Видео, музыка и работа с медиафайлами.
 russian.WelcomeDescription=Выберите папку — мастер установит плеер и необходимые компоненты. Python и библиотеки уже в комплекте.
 russian.WelcomeAction=Нажмите «Далее», чтобы продолжить, или «Отмена», чтобы выйти из программы установки.
+russian.PrevInstallFound=NOP уже установлен в папке:%n%1%n%nОбновление пройдёт в эту же папку. Чтобы установить NOP в другое место, измените папку выше: тогда будет создана новая копия, а прежняя останется на диске (её можно удалить вручную).
 russian.PackagesTitle=Состав установки
 russian.PackagesDescription=Ниже перечислены компоненты выбранного варианта установки. Вернитесь назад, чтобы изменить выбор.
 russian.PackagesAlwaysTitle=Основные компоненты NOP — устанавливаются всегда:
@@ -117,6 +124,11 @@ russian.EngLibreOffice=LibreOffice — для документов, таблиц
 russian.EngInkscape=Inkscape — для векторной графики
 russian.EngCalibre=Calibre — для электронных книг
 russian.EngBlender=Blender — для 3D-моделей
+russian.EngGhostscript=Ghostscript — PostScript (.ps) для документов
+russian.EngMonkeysAudio=Monkey's Audio — аудио APE
+russian.EngMusepack=Musepack — аудио MPC
+russian.EngLibheif=libheif — изображения HEIC и HEIF
+russian.EngNotIncluded=не входит в эту сборку
 russian.UnitMB=МБ
 russian.IconCheck=NOP - проверка установки
 russian.IconSite=NOP на GitHub
@@ -140,6 +152,7 @@ english.WelcomeTitle=NOP Setup
 english.WelcomeTagline=Video, music and media management.
 english.WelcomeDescription=Choose an installation folder — Setup will install the player and its required components. Python and its libraries are included.
 english.WelcomeAction=Click Next to continue, or Cancel to exit Setup.
+english.PrevInstallFound=NOP is already installed in:%n%1%n%nSetup will update it in that folder. To install NOP somewhere else, change the folder above: a new copy is then installed and the old one stays on disk (you can delete it manually).
 english.PackagesTitle=Installation contents
 english.PackagesDescription=The list below reflects the selected installation type. Go back to change your selection.
 english.PackagesAlwaysTitle=NOP core components — always installed:
@@ -164,6 +177,11 @@ english.EngLibreOffice=LibreOffice — for documents, spreadsheets and presentat
 english.EngInkscape=Inkscape — for vector graphics
 english.EngCalibre=Calibre — for e-books
 english.EngBlender=Blender — for 3D models
+english.EngGhostscript=Ghostscript — PostScript (.ps) for documents
+english.EngMonkeysAudio=Monkey's Audio — APE audio
+english.EngMusepack=Musepack — MPC audio
+english.EngLibheif=libheif — HEIC and HEIF images
+english.EngNotIncluded=not included in this build
 english.UnitMB=MB
 english.IconCheck=NOP - installation check
 english.IconSite=NOP on GitHub
@@ -192,6 +210,10 @@ Source: "{#PayloadDir}\converters\libreoffice\*"; DestDir: "{app}\converters\lib
 Source: "{#PayloadDir}\converters\inkscape\*"; DestDir: "{app}\converters\inkscape"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: engines; Check: EngineSelected('inkscape')
 Source: "{#PayloadDir}\converters\calibre\*"; DestDir: "{app}\converters\calibre"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: engines; Check: EngineSelected('calibre')
 Source: "{#PayloadDir}\converters\blender\*"; DestDir: "{app}\converters\blender"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: engines; Check: EngineSelected('blender')
+Source: "{#PayloadDir}\converters\ghostscript\*"; DestDir: "{app}\converters\ghostscript"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: engines; Check: EngineSelected('ghostscript')
+Source: "{#PayloadDir}\converters\monkeysaudio\*"; DestDir: "{app}\converters\monkeysaudio"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: engines; Check: EngineSelected('monkeysaudio')
+Source: "{#PayloadDir}\converters\musepack\*"; DestDir: "{app}\converters\musepack"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: engines; Check: EngineSelected('musepack')
+Source: "{#PayloadDir}\converters\libheif\*"; DestDir: "{app}\converters\libheif"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: engines; Check: EngineSelected('libheif')
 #endif
 #ifdef VcRedist
 Source: "{#VcRedist}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsVCRedist
@@ -238,6 +260,7 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchNOP}"; Flags: nowait postin
 [UninstallDelete]
 Type: files; Name: "{app}\*.log"
 Type: files; Name: "{app}\NOP.url"
+Type: filesandordirs; Name: "{app}\converters\blender\portable"
 
 [Code]
 #include "package_manifest.iss.inc"
@@ -376,9 +399,21 @@ end;
 #ifndef EngineMB_blender
   #define EngineMB_blender 0
 #endif
+#ifndef EngineMB_ghostscript
+  #define EngineMB_ghostscript 0
+#endif
+#ifndef EngineMB_monkeysaudio
+  #define EngineMB_monkeysaudio 0
+#endif
+#ifndef EngineMB_musepack
+  #define EngineMB_musepack 0
+#endif
+#ifndef EngineMB_libheif
+  #define EngineMB_libheif 0
+#endif
 
 const
-  EngineTotal = 4;
+  EngineTotal = 8;
 
 var
   EnginePage: TWizardPage;
@@ -393,8 +428,12 @@ begin
     0: Result := 'libreoffice';
     1: Result := 'inkscape';
     2: Result := 'calibre';
+    3: Result := 'blender';
+    4: Result := 'ghostscript';
+    5: Result := 'monkeysaudio';
+    6: Result := 'musepack';
   else
-    Result := 'blender';
+    Result := 'libheif';
   end;
 end;
 
@@ -414,9 +453,19 @@ begin
     0: Result := {#EngineMB_libreoffice};
     1: Result := {#EngineMB_inkscape};
     2: Result := {#EngineMB_calibre};
+    3: Result := {#EngineMB_blender};
+    4: Result := {#EngineMB_ghostscript};
+    5: Result := {#EngineMB_monkeysaudio};
+    6: Result := {#EngineMB_musepack};
   else
-    Result := {#EngineMB_blender};
+    Result := {#EngineMB_libheif};
   end;
+end;
+
+{ A converter whose size is 0 was not put into this installer build (extra tools are optional). }
+function EngineAvailable(Index: Integer): Boolean;
+begin
+  Result := EngineSizeMB(Index) > 0;
 end;
 
 function EngineDescription(Index: Integer): String;
@@ -425,8 +474,12 @@ begin
     0: Result := CustomMessage('EngLibreOffice');
     1: Result := CustomMessage('EngInkscape');
     2: Result := CustomMessage('EngCalibre');
+    3: Result := CustomMessage('EngBlender');
+    4: Result := CustomMessage('EngGhostscript');
+    5: Result := CustomMessage('EngMonkeysAudio');
+    6: Result := CustomMessage('EngMusepack');
   else
-    Result := CustomMessage('EngBlender');
+    Result := CustomMessage('EngLibheif');
   end;
 end;
 
@@ -434,7 +487,9 @@ function EngineLabel(Index: Integer): String;
 begin
   Result := EngineDescription(Index);
   if EngineSizeMB(Index) > 0 then
-    Result := Result + '  (~' + IntToStr(EngineSizeMB(Index)) + ' ' + CustomMessage('UnitMB') + ')';
+    Result := Result + '  (~' + IntToStr(EngineSizeMB(Index)) + ' ' + CustomMessage('UnitMB') + ')'
+  else
+    Result := Result + '  (' + CustomMessage('EngNotIncluded') + ')';
 end;
 
 { Used by [Files] (Check:). Silent installs cannot show the page, so they read /ENGINES=libreoffice,blender (default: all). }
@@ -446,6 +501,8 @@ begin
   Result := False;
   Index := EngineIndex(Name);
   if Index < 0 then
+    Exit;
+  if not EngineAvailable(Index) then
     Exit;
   if WizardSilent then
   begin
@@ -529,7 +586,7 @@ begin
   if Pos(',all,', Saved) > 0 then
     Exit;
   for I := 0 to EngineTotal - 1 do
-    EngineList.Checked[I] := Pos(',' + EngineName(I) + ',', Saved) > 0;
+    EngineList.Checked[I] := (Pos(',' + EngineName(I) + ',', Saved) > 0) and EngineAvailable(I);
 end;
 
 procedure CreateEnginePage;
@@ -554,11 +611,11 @@ begin
   EngineList.Left := 0;
   EngineList.Top := EngineHeader.Top + ScaleY(26);
   EngineList.Width := EnginePage.SurfaceWidth;
-  EngineList.Height := ScaleY(100);
-  EngineList.Anchors := [akLeft, akTop, akRight];
+  EngineList.Height := EnginePage.SurfaceHeight - EngineList.Top - ScaleY(56);
+  EngineList.Anchors := [akLeft, akTop, akRight, akBottom];
   EngineList.Flat := True;
   for I := 0 to EngineTotal - 1 do
-    EngineList.AddCheckBox(EngineLabel(I), '', 0, True, True, False, True, nil);
+    EngineList.AddCheckBox(EngineLabel(I), '', 0, EngineAvailable(I), EngineAvailable(I), False, True, nil);
   EngineList.OnClick := @EngineListClick;
   EngineList.OnClickCheck := @EngineListClick;
   EngineList.OnKeyUp := @EngineListKeyUp;
@@ -634,6 +691,42 @@ begin
     PackageInfoMemo.Text := BuildPackageInfo;
 end;
 
+var
+  PrevDirNote: TNewStaticText;
+  PreviousInstallDir: String;
+
+{ Folder of an installed NOP, or '' when NOP is not installed (also when the registry entry is stale and NOP.exe is gone). }
+function FindPreviousInstallDir: String;
+var
+  Key, Path: String;
+begin
+  Result := '';
+  Key := ExpandConstant('Software\Microsoft\Windows\CurrentVersion\Uninstall\{#emit SetupSetting("AppId")}_is1');
+  if not RegQueryStringValue(HKCU, Key, 'Inno Setup: App Path', Path) then
+    if not RegQueryStringValue(HKLM, Key, 'Inno Setup: App Path', Path) then
+      Exit;
+  Path := RemoveBackslashUnlessRoot(Path);
+  if FileExists(AddBackslash(Path) + '{#AppExe}') then
+    Result := Path;
+end;
+
+{ Inno hides the folder page when the app is already installed. DisableDirPage=no keeps it, and this note on
+  the same page says where NOP is installed and what happens if the folder is changed. }
+procedure CreatePreviousDirNote;
+begin
+  PreviousInstallDir := FindPreviousInstallDir;
+  if PreviousInstallDir = '' then
+    Exit;
+  PrevDirNote := TNewStaticText.Create(WizardForm);
+  PrevDirNote.Parent := WizardForm.SelectDirPage;
+  PrevDirNote.AutoSize := False;
+  PrevDirNote.WordWrap := True;
+  PrevDirNote.Caption := FmtMessage(CustomMessage('PrevInstallFound'), [PreviousInstallDir]);
+#if Ver < 0x06060000
+  PrevDirNote.Font.Color := ThemeMuted;
+#endif
+end;
+
 procedure InitializeWizard;
 var
   Bar: TPanel;
@@ -694,6 +787,7 @@ begin
   PackageInfoMemo.Font.Name := 'Segoe UI';
   PackageInfoMemo.Font.Size := 9;
   UpdatePackageInfo;
+  CreatePreviousDirNote;
 end;
 
 function NeedsVCRedist: Boolean;
@@ -780,6 +874,21 @@ begin
 
   if CurPageID = PackageInfoPage.ID then
     UpdatePackageInfo;
+
+  if (CurPageID = wpSelectDir) and Assigned(PrevDirNote) then
+  begin
+    { On the standard page the folder field and its Browse button sit BELOW the "click Browse" hint, so the note
+      goes under whichever of them is lower, as wide as the field with its button, and above the disk-space line. }
+    PrevDirNote.Left := WizardForm.DirEdit.Left;
+    PrevDirNote.Top := WizardForm.DirEdit.Top + WizardForm.DirEdit.Height;
+    if WizardForm.DirBrowseButton.Top + WizardForm.DirBrowseButton.Height > PrevDirNote.Top then
+      PrevDirNote.Top := WizardForm.DirBrowseButton.Top + WizardForm.DirBrowseButton.Height;
+    PrevDirNote.Top := PrevDirNote.Top + ScaleY(14);
+    PrevDirNote.Width := WizardForm.DirBrowseButton.Left + WizardForm.DirBrowseButton.Width - PrevDirNote.Left;
+    PrevDirNote.Height := WizardForm.DiskSpaceLabel.Top - PrevDirNote.Top - ScaleY(6);
+    if PrevDirNote.Height < ScaleY(48) then
+      PrevDirNote.Height := ScaleY(48);
+  end;
 
   if CurPageID = wpFinished then
   begin

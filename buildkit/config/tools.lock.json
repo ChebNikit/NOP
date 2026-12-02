@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "comment": "Extra converter programs that NOP 1.4 uses for formats FFmpeg cannot write (APE, MPC, HEIC/HEIF, PostScript). They are unpacked WITHOUT installing into converters\\<dest>. 'sha256' pins the download; an empty sha256 means the vendor publishes only an MD5 (checked) and the SHA-256 of the first download is recorded in cache\\tools\\<file>.sha256 and enforced on later builds. A tool that cannot be prepared is skipped with a warning (use --strict-tools to fail instead, --no-tools to skip them all).",
+  "helpers": {
+    "7zip_msi": {
+      "version": "26.06",
+      "license": "LGPL-2.1+ (7-Zip, unRAR restriction)",
+      "comment": "Full 7-Zip (7z.exe + 7z.dll) is needed only to open the Ghostscript NSIS installer; 7zr.exe cannot. The MSI is unpacked with 'msiexec /a', nothing is installed.",
+      "source": "https://github.com/ip7z/7zip/releases/tag/26.06",
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi",
+      "sha256": "6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f",
+      "size": 2003456,
+      "file": "7z2606-x64.msi"
+    }
+  },
+  "tools": {
+    "ghostscript": {
+      "title": "Ghostscript (PostScript for documents)",
+      "version": "10.08.0",
+      "license": "AGPL-3.0 (Artifex Ghostscript)",
+      "source": "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/tag/gs10080",
+      "url": "https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/gs10080w64.exe",
+      "sha256": "52a91b8bf09298788d7a57b9206127026c23eacd75405f0a131e26dc381dce50",
+      "vendor_sha512": "cb3ecc798508851ba28b05e3fb914ddefe78168190726376d8581546ce61d5b216ffa3359e6f829072786bc12350501c7b6f99110d578696b87213d157774269",
+      "size": 65093120,
+      "file": "gs10080w64.exe",
+      "unpack": "7z-full",
+      "dest": "ghostscript",
+      "tool": "bin/gswin64c.exe",
+      "prune": [
+        "$PLUGINSDIR",
+        "doc",
+        "examples",
+        "uninstgs.exe.nsis",
+        "vcredist_x64.exe"
+      ]
+    },
+    "libheif": {
+      "title": "libheif (HEIC and HEIF images)",
+      "version": "1.23.4",
+      "license": "LGPL-3.0 (libheif); the bundled x265 encoder is GPL-2.0+",
+      "comment": "Third-party Windows build (pphh77/libheif-Windowsbinary): the libheif project itself publishes no Windows binaries. Includes the x265 HEVC encoder that heif-enc needs for HEIC. libheif 1.23.7 (security release) exists; update url/sha256/version here when a newer Windows build appears.",
+      "source": "https://github.com/pphh77/libheif-Windowsbinary/releases/tag/v1.23.4",
+      "url": "https://github.com/pphh77/libheif-Windowsbinary/releases/download/v1.23.4/libheif-1.23.4-win64.7z",
+      "sha256": "32ce2b844bfbcb34cb0c27e215a3af1d43c4991f2542c184082c7efa97592ad1",
+      "size": 14015184,
+      "file": "libheif-1.23.4-win64.7z",
+      "dest": "libheif",
+      "tool": "heif-enc.exe",
+      "prune": [
+        "heif-view.exe",
+        "heif-thumbnailer.exe",
+        "encoders.txt"
+      ]
+    },
+    "musepack": {
+      "title": "Musepack SV8 tools (MPC audio)",
+      "version": "mpcenc 1.30.0 (2009-04-02)",
+      "license": "LGPL (Musepack)",
+      "comment": "Official package from musepack.net. The vendor publishes only an MD5 (473e62bf290cea438e998006c3145fa2); it is verified, and the SHA-256 of the first download is recorded and enforced afterwards. 32-bit programs: they run on 64-bit Windows.",
+      "source": "https://musepack.net/index.php?pg=win",
+      "url": "https://files.musepack.net/windows/musepack_windows_2009-04-02.zip",
+      "md5": "473e62bf290cea438e998006c3145fa2",
+      "sha256": "",
+      "file": "musepack_windows_2009-04-02.zip",
+      "dest": "musepack",
+      "tool": "mpcenc.exe",
+      "prune": [
+        "mpcchap.exe",
+        "mpccut.exe",
+        "mpc2sv8.exe",
+        "mpcgain.exe"
+      ]
+    },
+    "monkeysaudio": {
+      "title": "Monkey's Audio (APE audio)",
+      "version": "installed copy or hand-unpacked MAC.exe",
+      "license": "Freeware, source available (Monkey's Audio license)",
+      "comment": "The vendor's download link and checksums could not be verified when this kit was written, and winget has no package for it (the id MonkeysAudio.MonkeysAudio was tried and does not exist), so nothing is downloaded automatically. Routes, in order: (1) MAC.exe with its DLLs unpacked by hand into cache\\tools\\monkeysaudio; (2) a copy installed on this PC (for example C:\\Program Files\\Monkey's Audio). The signature of MAC.exe is shown when it has one.",
+      "source": "https://monkeysaudio.com",
+      "signer_contains": [
+        "Ashland",
+        "Monkey"
+      ],
+      "installed": [
+        "Monkey's Audio",
+        "Monkeys Audio",
+        "Monkey*Audio"
+      ],
+      "dest": "monkeysaudio",
+      "tool": "MAC.exe",
+      "prune": [],
+      "manual_help": "Install Monkey's Audio from https://monkeysaudio.com on this PC and run step 5 again (MAC.exe is then copied from C:\\Program Files\\Monkey's Audio), or copy MAC.exe and the DLLs next to it into cache\\tools\\monkeysaudio."
+    }
+  },
+  "blender_extensions": {
+    "comment": "Blender 4.2+ no longer bundles 3DS and X3D/VRML2 export; they are extensions. The kit installs them into the PRIVATE Blender copy of the installer in portable mode (a 'portable' folder next to blender.exe keeps preferences and extensions inside that folder, nothing is written to the build machine's Blender profile). Routes per extension: (1) a package file downloaded by hand from the extension page into cache\\tools\\blender-extensions ('blender --command extension install-file', exact and offline); (2) 'blender --command extension install' of the ids below from the official repository (Blender verifies the package hash itself; needs internet). The first ids were confirmed by a real build on Blender 5.3: autodesk_3ds_format and web3d_x3d_vrml2_format. After either route the export operator must exist, otherwise the extension is reported as missing. The online route runs 'blender --online-mode --command extension install -s -e <ids>': Blender 5.x refuses to reach the repository while online access is off in its preferences, and --online-mode overrides that for this one command. If an id is not known to the repository, the kit lists the repository ('extension list -s'), takes the id of the line that names the extension and tries once more. 'operators' are alternatives: the extension counts as working when ANY of them exists (the current 3DS extension registers export_scene.max3ds, the add-on bundled in old Blender versions used export_scene.autodesk_3ds). The COLLADA (.dae) item exists because Blender 5.0 removed its built-in COLLADA import/export. Blender 4.x still has it, so the item is skipped there (it counts as present when ANY of its operators exists). AssetKit-Blender (GPL-3.0-or-later, author Recep Aslantas) is not fetched from the official repository but from its GitHub release: 'url', 'sha256' and 'size' pin the Windows x64 package (verified; a mismatch aborts that route and the file is NOT used). Route order for it: the pinned file in cache\\\\tools\\\\blender-extensions, then any hand-placed package matching 'zip_glob', then the repository ids. To update: change url, sha256, size, file (and the version in the file name) together. AssetKit registers assetkit.import_assetkit and assetkit.export_assetkit (export_format 'DAE'); NOP calls them with build_mode BLOCKING because progressive import needs the Blender UI timers.",
+    "repo": "user_default",
+    "items": {
+      "autodesk3ds": {
+        "title": "Autodesk 3DS format",
+        "formats": [
+          "3ds"
+        ],
+        "page": "https://extensions.blender.org/add-ons/autodesk-3ds-format/",
+        "ids": [
+          "autodesk_3ds_format",
+          "io_scene_3ds"
+        ],
+        "zip_glob": "*3ds*.zip",
+        "license": "GPL-3.0-or-later",
+        "keywords": [
+          "3ds"
+        ],
+        "operators": [
+          "export_scene.max3ds",
+          "export_scene.autodesk_3ds"
+        ]
+      },
+      "x3d": {
+        "title": "Web3D X3D/VRML2 format",
+        "formats": [
+          "x3d",
+          "wrl"
+        ],
+        "page": "https://extensions.blender.org/add-ons/web3d-x3d-vrml2-format/",
+        "ids": [
+          "web3d_x3d_vrml2_format",
+          "io_scene_x3d"
+        ],
+        "zip_glob": "*x3d*.zip",
+        "license": "GPL-2.0-or-later",
+        "keywords": [
+          "x3d"
+        ],
+        "operators": [
+          "export_scene.x3d"
+        ]
+      },
+      "collada": {
+        "title": "AssetKit COLLADA (DAE) import and export",
+        "formats": [
+          "dae"
+        ],
+        "page": "https://github.com/recp/assetkit-blender/releases",
+        "ids": [
+          "assetkit_blender"
+        ],
+        "zip_glob": "*assetkit*windows-x64*.zip",
+        "license": "GPL-3.0-or-later",
+        "keywords": [
+          "assetkit"
+        ],
+        "operators": [
+          "wm.collada_export",
+          "export_scene.dae",
+          "assetkit.export_assetkit"
+        ],
+        "version": "0.3.0",
+        "url": "https://github.com/recp/assetkit-blender/releases/download/v0.3.0/assetkit_blender-0.3.0-windows-x64.zip",
+        "sha256": "a3df474cf8da09c1c54b028e0a5dd52a09156d32c691ee8a99ef6325fa012971",
+        "size": 4253728,
+        "file": "assetkit_blender-0.3.0-windows-x64.zip"
+      }
+    }
+  }
+}

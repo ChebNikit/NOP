@@ -26,11 +26,11 @@ One app instead of five: play your media, download new media, tune the sound, fi
 ## Features
 
 - **Player** — audio and video, track list with search and filters, repeat one / shuffle / sequential, playback speed 0.5×–2×, remembers your position.
-- **Downloads** — YouTube, TikTok, Instagram, Spotify and direct HTTP(S) links. Separate video resolution/profile and audio quality, `cookies.txt` support, a dedicated progress panel with speed, size and stage.
-- **Equalizer** — two modes: *NOP only* (audio and video inside the player) or *Whole device* through [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), so your browser and other apps get the same sound. Presets, custom bands, save/delete your own.
+- **Downloads** — YouTube, Rutube, VK Video, TikTok, Instagram, Spotify, direct HTTP(S) links and any other site supported by yt-dlp. Separate video resolution/profile and audio quality, download of just a clip (start and end time), `cookies.txt` support, a dedicated progress panel with speed, size and stage.
+- **Equalizer** — two modes: *NOP only* (audio and video inside the player) or *Whole device* through [Equalizer APO](https://sourceforge.net/projects/equalizerapo/), so your browser and other apps get the same sound. Presets, custom bands, save/delete your own, and a **preamp** slider (−30 to +30 dB); changes are heard instantly, without clicks.
 - **Video** — color correction, fullscreen with auto-hiding controls, and a compact **video-only mode** (256×144, always on top) toggled with a middle click on the video.
 - **Video transcoding panel** (`Ctrl+Shift+T`) — re-encode videos to H.264, H.265/HEVC or VP9 in MP4, MOV, MKV, WebM or AVI at 720p, 1080p, 2K or 4K, with a choice of audio codec (AAC, Opus, MP3, FLAC, PCM or copy), hardware encoders (NVIDIA NVENC, Intel Quick Sync, AMD AMF), a preview, and pause/resume.
-- **Converter** — convert audio and video with a live preview, plus documents, vector graphics, e-books and 3D models through bundled engines (FFmpeg, LibreOffice, Inkscape, calibre, Blender) in the installer build.
+- **Converter** — convert audio and video with a live preview, plus documents, vector graphics, images (including HEIC/HEIF), e-books and 3D models through bundled engines (FFmpeg, LibreOffice, Inkscape, calibre, Blender, Ghostscript, libheif, Musepack, Monkey's Audio) in the installer build. The category is chosen automatically from the added file.
 - **Customization** — Russian / English interface, five color themes (*Classic*, *Cosmic + Vanilla*, *Lavender + Violet*, *Jet Black / Orchid*, *Wine Ash / Turquoise*), independent panels you can show or hide.
 - **Layout profiles** — "Listen", "Download" and "All" switch the set of panels in one click.
 
@@ -62,7 +62,7 @@ For the best video playback NOP uses **libmpv** (the mpv library); if it is not 
 Then start it:
 
 ```bash
-python buildkit/source/NOP_1_3.py
+python buildkit/source/NOP_1_4.py
 ```
 
 ## Build the Windows installer
@@ -74,9 +74,9 @@ cd buildkit
 BUILD_NOP_SETUP.bat
 ```
 
-The installer is written to `buildkit\dist\NOP_Setup.exe`, next to a `.sha256` file and `BUILD_REPORT.json`. The built application is self-tested before the installer is created; if the self-test fails, no installer is produced. Useful options: `--no-engines` (a lighter installer without the document, vector, e-book and 3D converters), `--offline`, `--clean`, `--from-step N`, `--verify-install` (on a test PC only). See [`buildkit/README.md`](buildkit/README.md) for details and troubleshooting, and [`buildkit/docs/VERIFICATION.md`](buildkit/docs/VERIFICATION.md) for what has and has not been tested.
+The installer is written to `buildkit\dist\NOP_Setup.exe`, next to a `.sha256` file and `BUILD_REPORT.json`. The built application is self-tested before the installer is created; if the self-test fails, no installer is produced. Useful options: `--no-engines` (a lighter installer without the document, vector, e-book and 3D converters), `--offline`, `--clean`, `--from-step N`, `--verify-install` (on a test PC only), `--no-sign` / `--require-sign` (optional code signing: the certificate comes from `NOP_SIGN_*` environment variables, see `buildkit/README.md`). See [`buildkit/README.md`](buildkit/README.md) for details and troubleshooting, and [`buildkit/docs/VERIFICATION.md`](buildkit/docs/VERIFICATION.md) for what has and has not been tested.
 
-The application source is `buildkit/source/NOP_1_3.py`. To build from your own modified copy: `BUILD_NOP_SETUP.bat --source "C:\path\to\NOP.py"`. The installer also includes [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) 1.4.2 for the *Whole device* equalizer mode: the build downloads it, checks a pinned SHA-256 and embeds it, and `NOP_Setup.exe` runs it when APO is not already installed (Windows asks for administrator permission and the APO wizard asks you to choose your audio device). Publish the finished installer in **Releases**, not in the repository.
+The application source is `buildkit/source/NOP_1_4.py`. To build from your own modified copy: `BUILD_NOP_SETUP.bat --source "C:\path\to\NOP.py"`. The installer also includes [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) 1.4.2 for the *Whole device* equalizer mode: the build downloads it, checks a pinned SHA-256 and embeds it, and `NOP_Setup.exe` runs it when APO is not already installed (Windows asks for administrator permission and the APO wizard asks you to choose your audio device). Monkey's Audio (APE) has no winget package, so the build takes it from the build PC or from `buildkit\cache\tools\monkeysaudio`; without it the installer simply does not include APE. Publish the finished installer in **Releases**, not in the repository.
 
 ## Hotkeys
 

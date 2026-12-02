@@ -1,11 +1,11 @@
 """
-NOP - NikOmniPlayer  (1.3)
+NOP - NikOmniPlayer  (1.4)
 Видео — исходные потоки по разрешению и профилю, аудио — отдельное качество.
 
 Запуск из исходников:
     pip install -U PyQt6 "yt-dlp[default]"
     + ffmpeg и deno (Windows: winget install ffmpeg ; winget install DenoLand.Deno)
-    python NOP_1_3.py
+    python NOP_1_4.py
 Установщик для Windows: см. build_windows.bat и installer.iss
 
 Управление:
@@ -127,67 +127,77 @@ def nop_apo_devices(installation):
     devices = []
     with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, base, 0, access) as render:
         for i in range(winreg.QueryInfoKey(render)[0]):
-            guid = winreg.EnumKey(render, i)
-            if not NOP_APO_GUID.fullmatch(guid):
-                continue
-            with winreg.OpenKey(render, guid, 0, access) as key:
-                state = winreg.QueryValueEx(key, "DeviceState")[0]
-                if state != 1:  # inactive/unplugged endpoints cannot verify playback
+            try:
+                guid = winreg.EnumKey(render, i)
+                if not NOP_APO_GUID.fullmatch(guid):
                     continue
-                name = ""
-                try:
-                    with winreg.OpenKey(key, "Properties", 0, access) as props:
-                        def text_property(prop):
-                            try:
-                                text = str(winreg.QueryValueEx(props, prop)[0]).strip()
-                                return text if text and not text.startswith("@") and not NOP_APO_GUID.fullmatch(text) else ""
-                            except OSError:
-                                return ""
-                        name = text_property("{a45c254e-df1c-4efd-8020-67d146a850e0},14")
-                        if not name:
-                            description = text_property("{a45c254e-df1c-4efd-8020-67d146a850e0},2")
-                            adapter = text_property("{026e516e-b814-414b-83cd-856d6fef4822},2")
-                            name = f"{description} ({adapter})" if description and adapter else description or adapter
-                except OSError:
-                    pass
-                stages, disabled, unknown = set(), False, False
-                try:
-                    with winreg.OpenKey(key, "FxProperties", 0, access) as fx:
-                        try:
-                            disabled = bool(winreg.QueryValueEx(fx, "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5")[0])
-                        except FileNotFoundError:
-                            pass
-                        values = {}
-                        for value_name in slots:
-                            try:
-                                values[value_name] = winreg.QueryValueEx(fx, value_name)[0]
-                            except FileNotFoundError:
-                                continue
-                        modern = any(fx_guid + "," + str(i) in values for i in (5, 6, 7, 8, 9, 10))
-                        for value_name, value in values.items():
-                            if modern and value_name in (fx_guid + ",1", fx_guid + ",2"):
-                                continue  # Windows ignores legacy registrations in modern mode.
-                            stage = slots[value_name]
-                            for clsid in re.findall(r"\{[0-9A-Fa-f-]{36}\}", str(value)):
+                with winreg.OpenKey(render, guid, 0, access) as key:
+                    state = winreg.QueryValueEx(key, "DeviceState")[0]
+                    if state != 1:  # inactive/unplugged endpoints cannot verify playback
+                        continue
+                    name = ""
+                    try:
+                        with winreg.OpenKey(key, "Properties", 0, access) as props:
+                            def text_property(prop):
                                 try:
-                                    path = "SOFTWARE\\Classes\\CLSID\\" + clsid + r"\InprocServer32"
-                                    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, access) as com:
-                                        registered = Path(os.path.expandvars(winreg.QueryValueEx(com, "")[0].strip('"')))
-                                        if registered.resolve() == dll:
-                                            stages.add(stage)
+                                    text = str(winreg.QueryValueEx(props, prop)[0]).strip()
+                                    return text if text and not text.startswith("@") and not NOP_APO_GUID.fullmatch(text) else ""
+                                except OSError:
+                                    return ""
+                            name = text_property("{a45c254e-df1c-4efd-8020-67d146a850e0},14")
+                            if not name:
+                                description = text_property("{a45c254e-df1c-4efd-8020-67d146a850e0},2")
+                                adapter = text_property("{026e516e-b814-414b-83cd-856d6fef4822},2")
+                                name = f"{description} ({adapter})" if description and adapter else description or adapter
+                    except OSError:
+                        pass
+                    stages, disabled, unknown = set(), False, False
+                    try:
+                        with winreg.OpenKey(key, "FxProperties", 0, access) as fx:
+                            try:
+                                disabled = bool(winreg.QueryValueEx(fx, "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5")[0])
+                            except FileNotFoundError:
+                                pass
+                            values = {}
+                            for value_name in slots:
+                                try:
+                                    values[value_name] = winreg.QueryValueEx(fx, value_name)[0]
                                 except FileNotFoundError:
-                                    pass
-                except PermissionError:
-                    unknown = True
-                except FileNotFoundError:
-                    pass
-                devices.append({"id": guid, "name": name, "bound": bool(stages),
-                                "stage": "post-mix" if "post-mix" in stages else "pre-mix",
-                                "disabled": disabled, "unknown": unknown, "device_state": state})
+                                    continue
+                            modern = any(fx_guid + "," + str(i) in values for i in (5, 6, 7, 8, 9, 10))
+                            for value_name, value in values.items():
+                                if modern and value_name in (fx_guid + ",1", fx_guid + ",2"):
+                                    continue  # Windows ignores legacy registrations in modern mode.
+                                stage = slots[value_name]
+                                for clsid in re.findall(r"\{[0-9A-Fa-f-]{36}\}", str(value)):
+                                    try:
+                                        path = "SOFTWARE\\Classes\\CLSID\\" + clsid + r"\InprocServer32"
+                                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path, 0, access) as com:
+                                            registered = Path(os.path.expandvars(str(winreg.QueryValueEx(com, "")[0]).strip().strip('"')))
+                                            if (os.path.normcase(str(registered)) == os.path.normcase(str(dll))
+                                                    or os.path.normcase(str(registered.resolve())) == os.path.normcase(str(dll))):
+                                                stages.add(stage)
+                                    except (OSError, ValueError, AttributeError, TypeError):
+                                        pass
+                    except PermissionError:
+                        unknown = True
+                    except FileNotFoundError:
+                        pass
+                    devices.append({"id": guid, "name": name, "bound": bool(stages),
+                                    "stage": "post-mix" if "post-mix" in stages else "pre-mix",
+                                    "disabled": disabled, "unknown": unknown, "device_state": state})
+            except (OSError, ValueError, AttributeError, TypeError):
+                # One damaged or half-removed endpoint key must not hide every other output.
+                import logging as _lg
+                _lg.getLogger("nop").debug("APO: endpoint #%s skipped", i, exc_info=True)
+                continue
     return devices
 
 
-def nop_apo_payload(endpoint, frequencies, gains, enabled, stage="post-mix", test=False):
+NOP_APO_MAX_PREAMP_DB = 30             # 1.4: предусиление как в Peace / Equalizer APO: от −30 до +30 дБ, по умолчанию 0
+
+
+def nop_apo_payload(endpoint, frequencies, gains, enabled, stage="post-mix", test=False, preamp_db=0.0):
     if not NOP_APO_GUID.fullmatch(str(endpoint)) or stage not in ("pre-mix", "post-mix"):
         raise nop_apo_error("Некорректное устройство APO.", "Invalid APO endpoint.")
     if not 2 <= len(frequencies) <= 128 or len(frequencies) != len(gains):
@@ -201,10 +211,13 @@ def nop_apo_payload(endpoint, frequencies, gains, enabled, stage="post-mix", tes
     points.sort()
     if len({f for f, _ in points}) != len(points):
         raise nop_apo_error("Частоты EQ повторяются.", "Duplicate EQ frequencies.")
-    # A fixed safety attenuation avoids a level jump when EQ is switched off.
-    # GraphicEQ's interpolated response never exceeds the largest control point.
-    text = NOP_APO_HEADER + "\n" + "# Safety preamp remains active while connected, including EQ OFF.\n"
-    text += f"Preamp: {-27 if test else -15:.2f} dB\n"
+    preamp_db = float(preamp_db)
+    if not math.isfinite(preamp_db) or abs(preamp_db) > NOP_APO_MAX_PREAMP_DB:
+        raise nop_apo_error("Некорректное предусиление.", "Invalid preamp value.")
+    # The preamp chosen by the user (0 dB by default: connecting changes nothing) stays while connected,
+    # including EQ OFF, so switching the EQ off does not change the level.
+    text = NOP_APO_HEADER + "\n" + "# Preamp remains active while connected, including EQ OFF.\n"
+    text += f"Preamp: {-27 if test else preamp_db:.2f} dB\n"
     if enabled:
         text += "GraphicEQ: " + "; ".join(f"{f} {gain:.2f}" for f, gain in points) + "\n"
     else:
@@ -317,7 +330,8 @@ def nop_apo_transaction(directory, operation, spec):
         nop_apo_write(directory / "config.txt", target, raw)
         return {"linked": False, "restored": True, "backup": state.get("backup", "")}
     endpoint, stage = spec["endpoint"], spec["stage"]
-    content = nop_apo_payload(endpoint, spec["frequencies"], spec["gains"], spec["enabled"], stage, spec.get("test", False))
+    content = nop_apo_payload(endpoint, spec["frequencies"], spec["gains"], spec["enabled"], stage, spec.get("test", False),
+                              spec.get("preamp", 0.0))
     if snapshot["linked"]:
         if state.get("endpoint") != endpoint or state.get("stage") != stage:
             raise nop_apo_error("Сначала отключите прежнее устройство NOP.", "Disconnect NOP's previous endpoint first.")
@@ -1147,7 +1161,7 @@ from PyQt6.QtWidgets import (  # noqa: E402
     QAbstractSpinBox, QApplication, QStyledItemDelegate, QComboBox, QCompleter, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QDialog, QDialogButtonBox, QFormLayout,
     QFileIconProvider, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QProgressBar, QPushButton, QSizePolicy, QSizeGrip, QTabWidget, QTextBrowser, QTreeView,
     QSlider, QSpinBox, QStyle, QStyleOptionComboBox, QStyleOptionViewItem, QVBoxLayout, QWidget, QTableWidget, QTableWidgetItem, QHeaderView, QScrollArea, QGraphicsOpacityEffect, QMessageBox, QCheckBox,
-    QButtonGroup, QStackedWidget, QStackedLayout, QInputDialog,
+    QButtonGroup, QStackedWidget, QStackedLayout, QInputDialog, QScrollBar, QStyleOptionSlider, QAbstractSlider,
 )
 
 # Only the video and its necessary ancestors need native windows. Keep sibling
@@ -1321,8 +1335,7 @@ CONVERSION_FORMATS = {
         ("epub", "EPUB"), ("mobi", "MOBI"), ("azw3", "Kindle AZW3"),
         ("pdf", "PDF"), ("fb2", "FictionBook FB2"), ("txt", "TXT"),
         ("rtf", "RTF"), ("htmlz", "HTMLZ"), ("docx", "DOCX"),
-        ("odt", "ODT"), ("lrf", "LRF"), ("pdb", "PDB eBook"),
-        ("cbz", "CBZ — комикс"), ("cbr", "CBR — комикс"),
+        ("lrf", "LRF"), ("pdb", "PDB eBook"),  # 1.4: ODT, CBZ и CBR убраны: Calibre не умеет их записывать (ODT есть в «Документах»)
     ],
     "Субтитры": [
         ("srt", "SubRip SRT"), ("ass", "ASS — Advanced SubStation Alpha"),
@@ -1342,9 +1355,58 @@ CONVERSION_FORMATS = {
 }
 CONVERSION_CATEGORIES = list(CONVERSION_FORMATS)
 CONVERSION_SUFFIXES = sorted(
-    {ext for formats in CONVERSION_FORMATS.values() for ext, _ in formats},
+    {ext for formats in CONVERSION_FORMATS.values() for ext, _ in formats} | {"cbz", "cbr", "cb7"},  # комиксы: только как входные файлы
     key=len, reverse=True,
 )
+
+# 1.4: категория выбирается по формату добавленного файла. Выходные списки выше почти полностью годятся
+# как список входных расширений; здесь только дополнения, неоднозначные расширения и допустимые «переходы».
+_CONVERSION_INPUT_EXTRA = {
+    "Видео": {"mpe", "mts", "asf", "divx", "rm", "rmvb", "f4v", "m2v"},
+    "Аудио": {"oga", "weba", "m4b", "aifc", "wave", "mp1"},
+    "Изображения": {"jfif", "jpe", "jxl"},
+    "3D-модели": {"usdz"},
+    "Документы": {"wpd", "wps", "pdf"},
+    "Таблицы": {"xlsm", "xltx", "fods"},
+    "Презентации": {"pptm", "ppsx", "fodp"},
+    "Электронные книги": {"azw", "cbz", "cbr", "cb7", "lit", "pmlz", "txtz", "oeb", "kepub"},
+    "Субтитры": {"sbv", "smi"},
+    "Векторная графика": {"svgz", "ai"},
+    "Архивы": {"7z", "rar", "gz", "tgz", "bz2", "xz", "tar.gz", "tar.bz2", "tar.xz"},
+}
+# расширения, которые есть сразу в нескольких категориях: выбираем самую вероятную
+_CONVERSION_INPUT_PREFERRED = {
+    "gif": "Изображения", "apng": "Изображения", "png": "Изображения", "jpg": "Изображения", "jpeg": "Изображения",
+    "webp": "Изображения", "avif": "Изображения", "pdf": "Документы", "txt": "Документы", "html": "Документы",
+    "htm": "Документы", "xml": "Документы", "xhtml": "Документы", "ps": "Документы", "docx": "Документы", "odt": "Документы",
+    "rtf": "Документы", "ts": "Видео", "ogg": "Аудио", "svg": "Векторная графика", "zip": "Архивы", "csv": "Таблицы",
+}
+# если файл этой категории, а выбрана одна из перечисленных, выбор не меняем: это обычные переходы (видео -> звук и т.д.)
+_CONVERSION_CROSS_OK = {
+    "Видео": {"Аудио", "Изображения", "Субтитры"},
+    "Документы": {"Электронные книги"},
+    "Электронные книги": {"Документы"},
+    "Векторная графика": {"Изображения"},
+}
+
+
+def conversion_category_for_path(path, current: str = "") -> str:
+    """Категория для входного файла (по расширению); пустая строка, если формат неизвестен.
+    Если выбранная категория уже подходит файлу, возвращается она."""
+    name = Path(path).name.casefold()
+    ext = next((e for e in ("tar.gz", "tar.bz2", "tar.xz") if name.endswith("." + e)), Path(name).suffix.lstrip("."))
+    if not ext:
+        return ""
+    candidates = [cat for cat in CONVERSION_CATEGORIES
+                  if ext in {e for e, _ in CONVERSION_FORMATS[cat]} | _CONVERSION_INPUT_EXTRA.get(cat, set())]
+    if not candidates:
+        return ""
+    preferred = _CONVERSION_INPUT_PREFERRED.get(ext)
+    best = preferred if preferred in candidates else candidates[0]
+    if current in candidates or current in _CONVERSION_CROSS_OK.get(best, set()):
+        return current
+    return best
+
 
 MAX_SCAN_FILES = 5000  # защита от добавления огромных папок
 
@@ -1515,7 +1577,7 @@ QPushButton[themeRole="information"]:hover { padding:4px 8px; }
 QPushButton#tool[information="true"]:pressed, QPushButton#special[information="true"]:pressed,
 QPushButton[themeRole="information"]:pressed { background:#343e52; }
 
-QLabel#muted, QTextBrowser[helpRole="muted"] { color:#8e98ab; font-size:12px; }
+QLabel#muted, QTextBrowser[helpRole="muted"] { color:#8e98ab; font-size:12px; selection-background-color:#ff426d; selection-color:%ONACC%; }  /* 1.4: выделение текста подсказок в цвете темы */
 QLabel#time { color:#8e98ab; font-size:11px; }
 QToolTip { background:#202634; color:#f5f7fb; border:1px solid #354055; padding:6px 8px; border-radius:6px; }
 QWidget#panel { background:%PANELBG%; border:1px solid #222938; border-radius:12px; }
@@ -1584,6 +1646,7 @@ QTableCornerButton::section { background:#202633; border:none; }
 QComboBox {
     background:#11151e; color:#e9edf5; border:1px solid #2a3242;
     border-radius:7px; padding:5px 9px; font-size:12px;
+    selection-background-color:#ff426d; selection-color:%ONACC%;
 }
 QComboBox:hover { border:1px solid #ff426d; }
 QComboBox[wheelScrolled="true"]:hover { border:1px solid #2a3242; }
@@ -1620,12 +1683,13 @@ QLabel#eqscale { color:#7f8aa0; font-size:10px; }
 QMenu { background:#171c26; color:#e9edf5; border:1px solid #354055; padding:5px; border-radius:8px; }
 QMenu::item { padding:7px 24px; border-radius:5px; }
 QMenu::item:selected { background:#2b3445; }
-QScrollBar:vertical { background:#11151e; width:10px; margin:3px; border-radius:5px; }
-QScrollBar::handle:vertical { background:#3a4355; min-height:24px; border-radius:4px; }
+QScrollBar:vertical { background:#11151e; width:11px; margin:3px; border-radius:5px; }
+QScrollBar::handle:vertical { background:#3a4355; min-height:24px; border-radius:5px; }
 QScrollBar::handle:vertical:hover { background:#59657c; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-QScrollBar:horizontal { background:#11151e; height:10px; margin:3px; border-radius:5px; }
-QScrollBar::handle:horizontal { background:#3a4355; min-width:24px; border-radius:4px; }
+QScrollBar:horizontal { background:#11151e; height:11px; margin:3px; border-radius:5px; }
+QScrollBar::handle:horizontal { background:#3a4355; min-width:24px; border-radius:5px; }
+QScrollBar::handle:horizontal:hover { background:#59657c; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }
 QPushButton#sectionHeader {
     text-align:left; background:#1b2230; border:1px solid #2a3242; border-radius:7px;
@@ -2166,7 +2230,7 @@ def ensure_arrow_png() -> str:
 # ---------- версия, автор, поддержка ----------
 APP_NAME = "NOP - NikOmniPlayer"
 APP_SHORT_NAME = "NOP"
-APP_VERSION = "1.3"
+APP_VERSION = "1.4"
 APP_AUTHOR = "CheNik"
 
 # ---------- встроенная иконка приложения NOP ----------
@@ -3053,6 +3117,18 @@ def combo_popup_style() -> str:
             f"background:rgba({colour.red()},{colour.green()},{colour.blue()},{COMBO_HIGHLIGHT_ALPHA}); color:{_THEME['fg']}; }}")
 
 
+def completer_popup_style() -> str:
+    """Suggestion list of editable fields: exactly the look of the category drop-down list.
+    The completer popup is a separate top-level list view, so the «QComboBox QAbstractItemView» rules
+    never reach it; the same rules are applied to it directly (same colours, frame, padding and highlight)."""
+    base = themed("QListView { background:#171c26; color:#e9edf5; border:1px solid #354055; "
+                  "selection-background-color:#ff426d; selection-color:%ONACC%; outline:none; padding:4px; }")
+    items = combo_popup_style().replace("QComboBox QAbstractItemView", "QListView")
+    # the scroll bar of the list is the same slim themed one as everywhere else in the app
+    bars = themed("\n".join(line for line in STYLE.splitlines() if line.startswith("QScrollBar")))
+    return base + items + "\n" + bars
+
+
 def themed(css: str) -> str:
     """Перекрашивает поверхности и рамки, не меняя CSS-цвета текста classic."""
     th = _THEME
@@ -3189,7 +3265,6 @@ Spotify — трек / альбом / плейлист => Spotify — track / al
 Скорость: — => Speed: —
 Загрузка: нет => Download: none
 Пауза загрузок => Pause downloads
-Повторить ошибки => Retry failed
 Продолжить загрузки => Resume downloads
 Прогресс => Progress
 Статус => Status
@@ -4978,7 +5053,7 @@ def check_browser_cookies(browser):
 # занимала время при каждом старте. Результат хранится на диске и действует, пока не изменились сами
 # программы (путь, размер, время изменения) и версия NOP. Установщик заполняет кэш один раз после установки.
 CAPABILITY_CACHE_PATH = DATA_DIR / "capabilities.json"
-CAPABILITY_CACHE_SCHEMA = 1
+CAPABILITY_CACHE_SCHEMA = 2
 _CAPABILITY_TOOLS = (
     ("ffmpeg", ("ffmpeg.exe", "ffmpeg")),
     ("office", ("soffice.com", "soffice.exe", "soffice", "libreoffice")),
@@ -7545,8 +7620,9 @@ class EqualizerAudioThread(QThread):
     """Потоковый аудиотракт FFmpeg -> QAudioSink с десятиполосным EQ."""
     failed = pyqtSignal(str)
 
-    def __init__(self, path: Path, start_ms: int, gains: list[float], volume: float, frequencies=None, parent=None):
+    def __init__(self, path: Path, start_ms: int, gains: list[float], volume: float, frequencies=None, parent=None, preamp_db: float = 0.0):
         super().__init__(parent)
+        self.preamp_db = float(preamp_db)   # 1.4: предусиление режима «Только NOP», дБ
         self.path = str(path)
         self.start_ms = max(0, int(start_ms))
         self.gains = list(gains)
@@ -7556,6 +7632,8 @@ class EqualizerAudioThread(QThread):
         self._pause_requested = threading.Event()
         self._process = None
         self._sink = None
+        self.live = False                 # фильтры можно менять на лету (без перезапуска потока)
+        self._stdin_lock = threading.Lock()
         self.clock_ms = self.start_ms     # позиция трека по реально проигранному звуку (главные часы плеера)
         self.started = False              # звук уже пошёл на устройство
         self.ended = False                # поток полностью закончился
@@ -7600,6 +7678,33 @@ class EqualizerAudioThread(QThread):
     def set_volume(self, volume: float):
         self.volume = max(0.0, min(1.0, float(volume)))
 
+    def update_eq(self, gains, preamp_db: float) -> bool:
+        """Меняет усиление полос и предусиление в уже идущем потоке (команды в ffmpeg, состояние фильтров
+        сохраняется, поэтому без щелчков и без перезапуска). False - нужно перезапустить поток."""
+        proc = self._process
+        gains = [float(g) for g in gains]
+        if (not self.live or self._stop_requested.is_set() or proc is None or proc.poll() is not None
+                or proc.stdin is None or len(gains) != len(self.gains)):
+            return False
+        preamp_db = float(preamp_db)
+        lines = []
+        if abs(preamp_db - self.preamp_db) >= 0.005:
+            lines.append(f"cnopvol -1 volume {preamp_db:.2f}dB\n")
+        for i, (old, new) in enumerate(zip(self.gains, gains)):
+            if abs(new - float(old)) >= 0.005:
+                lines.append(f"cnopb{i} -1 g {new:.2f}\n")
+        if not lines:
+            return True
+        try:
+            with self._stdin_lock:
+                proc.stdin.write("".join(lines).encode("ascii"))
+                proc.stdin.flush()
+        except (OSError, ValueError):
+            return False
+        self.gains = gains
+        self.preamp_db = preamp_db
+        return True
+
     def run(self):
         sink = None
         proc = None
@@ -7610,18 +7715,24 @@ class EqualizerAudioThread(QThread):
             if not ffmpeg:
                 self.failed.emit("FFmpeg не найден. Установите FFmpeg или положите ffmpeg.exe рядом с программой.")
                 return
-            filters = []
-            for freq, gain in zip(self.frequencies, self.gains):
-                if gain:
-                    filters.append(f"equalizer=f={freq}:t=q:w=1:g={float(gain):.2f}")
-            af = ",".join(filters) if filters else "anull"
-            cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error"]
+            self.live = bool(self.frequencies) and len(self.gains) == len(self.frequencies) and (
+                abs(self.preamp_db) >= 0.005 or any(abs(float(g)) >= 0.005 for g in self.gains))
+            if self.live:
+                # Полная цепочка с именованными фильтрами: усиление потом меняется командами «c» через stdin ffmpeg.
+                filters = [f"volume@nopvol={self.preamp_db:.2f}dB"]
+                for i, (freq, gain) in enumerate(zip(self.frequencies, self.gains)):
+                    filters.append(f"equalizer@nopb{i}=f={freq}:t=q:w=1:g={float(gain):.2f}")
+                af = ",".join(filters)
+            else:
+                af = "anull"
+            cmd = [ffmpeg] + ([] if self.live else ["-nostdin"]) + ["-hide_banner", "-loglevel", "error"]
             if self.start_ms:
                 cmd += ["-ss", f"{self.start_ms / 1000:.3f}"]
             cmd += ["-i", self.path, "-vn", "-sn", "-dn", "-af", af,
-                    "-ac", "2", "-ar", "48000", "-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"]
+                    "-ac", "2", "-ar", "48000", "-f", "s16le", "-acodec", "pcm_s16le",
+                    "-flush_packets", "1", "pipe:1"]
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    stdin=subprocess.DEVNULL, bufsize=0,
+                                    stdin=subprocess.PIPE if self.live else subprocess.DEVNULL, bufsize=0,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self._process = proc
             def drain_errors():
@@ -7640,7 +7751,7 @@ class EqualizerAudioThread(QThread):
             sink = QAudioSink(fmt)
             self._sink = sink
             sink.setVolume(self.volume)
-            sink.setBufferSize(96_000)
+            sink.setBufferSize(38_400 if self.live else 96_000)   # ~200 ms: правки слышны почти сразу
             device = sink.start()
             if device is None:
                 self.failed.emit("Не удалось открыть аудиовыход для эквалайзера.")
@@ -8648,7 +8759,7 @@ class FFmpegPlayer(QObject):
         self._audio = None
         self._pipe = None
         self._volume = 0.5
-        self._eq = (False, [], [])
+        self._eq = (False, [], [], 0.0)
         self._eq_enabled = False             # отдельно от набора фильтров: «Ровный» тоже можно включить/выключить
         self._eq_eff = None                  # то, что реально меняет звук (None = без эквалайзера)
         self._grade = None
@@ -8823,17 +8934,22 @@ class FFmpegPlayer(QObject):
         if a is not None and a.isRunning():
             a.set_volume(self._volume)
 
-    def set_equalizer(self, enabled: bool, gains, freqs):
+    def set_equalizer(self, enabled: bool, gains, freqs, preamp_db: float = 0.0):
         """Настройки эквалайзера. Звук перезапускается с текущей позиции ТОЛЬКО если фильтр реально изменился
         (перемотка, смена трека и пустые вызовы лишних перезапусков не вызывают)."""
         enabled = bool(enabled)
         gains, freqs = list(gains or []), list(freqs or [])
-        eff = (tuple(gains), tuple(freqs)) if (enabled and gains and any(gains)) else None
+        preamp = round(float(preamp_db), 2) if enabled else 0.0
+        eff = (tuple(gains), tuple(freqs), preamp) if (enabled and ((gains and any(gains)) or abs(preamp) >= 0.005)) else None
         if eff == self._eq_eff and enabled == self._eq_enabled:
             return
         self._eq_eff = eff
         self._eq_enabled = enabled
-        self._eq = (enabled, gains, freqs)
+        self._eq = (enabled, gains, freqs, preamp)
+        live = self._audio
+        if live is not None and live.isRunning() and live.live and list(live.frequencies) == (freqs or list(EQ_FREQUENCIES)):
+            if live.update_eq(list(gains) if (enabled and gains) else [0] * len(live.frequencies), preamp if enabled else 0.0):
+                return
         if self._state == self.Playing and self.info is not None and self.info.has_audio:
             pos = int(self._clock_ms())
             self._begin_clock(pos)
@@ -8845,10 +8961,11 @@ class FFmpegPlayer(QObject):
         info = self.info
         if info is None or not info.has_audio:
             return
-        enabled, gains, freqs = self._eq
+        enabled, gains, freqs, preamp = self._eq
         freqs = list(freqs) or list(EQ_FREQUENCIES)
         gains = list(gains) if (enabled and gains) else [0] * len(freqs)
-        thread = EqualizerAudioThread(Path(self.path), pos_ms, gains, self._volume, frequencies=freqs, parent=self)
+        thread = EqualizerAudioThread(Path(self.path), pos_ms, gains, self._volume, frequencies=freqs, parent=self,
+                                      preamp_db=preamp if enabled else 0.0)
         thread.failed.connect(self._on_audio_failed)
         thread.finished.connect(lambda: _retire_audio(self, "_audio", thread))
         self._audio = thread
@@ -9149,6 +9266,9 @@ class MpvPlayer(QObject):
         self._tmpdir = Path(tempfile.mkdtemp(prefix="yamifm_mpv_"))
         self._eq_signature = None
         self._eq_enabled = False
+        self._eq_all = ()
+        self._eq_live_layout = None
+        self._eq_live_state = None
         self._timer = QTimer(self)
         self._timer.setInterval(40)
         self._timer.timeout.connect(self._poll)
@@ -9186,7 +9306,7 @@ class MpvPlayer(QObject):
             self._load_error = (
                 "Встроенный libmpv-2.dll не найден. Переустановите NOP из NOP_Setup.exe."
                 if FROZEN else
-                "libmpv-2.dll не найден. Поместите полный runtime движка в папку mpv рядом с NOP_1_3.py."
+                "libmpv-2.dll не найден. Поместите полный runtime движка в папку mpv рядом с NOP_1_4.py."
             )
             return False
         try:
@@ -9687,40 +9807,71 @@ class MpvPlayer(QObject):
         if self.available:
             self._set_property("volume", str(self._volume * 100.0))
 
-    def set_equalizer(self, enabled: bool, gains, freqs):
+    def set_equalizer(self, enabled: bool, gains, freqs, preamp_db: float = 0.0):
         gains, freqs = list(gains or []), list(freqs or [])
         eff = tuple((int(f), round(float(g), 2)) for f, g in zip(freqs, gains) if enabled and abs(float(g)) >= 0.005)
         enabled = bool(enabled)
-        signature = eff if enabled else ()
+        preamp = round(float(preamp_db), 2) if enabled and abs(float(preamp_db)) >= 0.005 else 0.0
+        signature = (eff, preamp) if enabled else ()
         if signature == self._eq_signature and enabled == self._eq_enabled:
             return
         self._eq_signature = signature
         self._eq_enabled = enabled
         self._eq_filters = eff
+        self._eq_preamp = preamp
+        self._eq_all = tuple((int(f), round(float(g), 2) if enabled else 0.0) for f, g in zip(freqs, gains))
+        layout = tuple(f for f, _ in self._eq_all)
+        if (enabled and self._eq_live_layout is not None and layout == self._eq_live_layout
+                and self.available and self._loaded and self._eq_live_push(self._eq_all, preamp)):
+            return   # поправили уже работающие фильтры: цепочка не пересобиралась, щелчков нет
         self._apply_equalizer()
+
+    def _eq_live_push(self, bands, preamp: float) -> bool:
+        old_bands, old_preamp = self._eq_live_state
+        commands = []
+        if abs(preamp - old_preamp) >= 0.005:
+            commands.append(("nopvol", "volume", f"{preamp:.2f}dB"))
+        for i, ((_f, gain), (_of, old_gain)) in enumerate(zip(bands, old_bands)):
+            if abs(gain - old_gain) >= 0.005:
+                commands.append((f"nopb{i}", "g", f"{gain:.2f}"))
+        for target, name, value in commands:
+            if self._command("af-command", "nopeq", name, value, target) < 0:
+                return False
+        self._eq_live_state = (tuple(bands), preamp)
+        return True
 
     def _apply_equalizer(self):
         if not self.available or not self._loaded:
             return
         filters = getattr(self, "_eq_filters", ())
-        if not filters:
+        preamp = getattr(self, "_eq_preamp", 0.0)
+        if not filters and abs(preamp) < 0.005:
             # Убираем именно всю цепочку аудиофильтров mpv при выключении EQ.
             # Команда выполняется и при повторном выключении: после смены файла
             # mpv мог восстановить цепочку из состояния предыдущего файла.
+            self._eq_live_layout = None
+            self._eq_live_state = None
             code = self._command("af", "clr")
             if code < 0:
                 # Резервный способ для сборок mpv, где команда af clr не поддержана.
                 self._command("af", "set", "")
             return
-        pieces = []
-        for freq, gain in filters:
+        # Полная цепочка с именами: потом усиление меняется командой af-command без пересборки графа.
+        bands = getattr(self, "_eq_all", ()) or tuple(filters)
+        pieces = [f"volume@nopvol={preamp:.2f}dB"]   # 1.4: предусиление «Только NOP»
+        for i, (freq, gain) in enumerate(bands):
             # A chain of FFmpeg's native equalizer filters, managed by mpv with the
             # same transport clock as the video; no second audio playback process.
-            pieces.append(f"equalizer=f={freq}:width_type=q:width=1:g={gain:.2f}")
-        graph = "lavfi=[" + ",".join(pieces) + "]"
+            pieces.append(f"equalizer@nopb{i}=f={freq}:width_type=q:width=1:g={gain:.2f}")
+        graph = "@nopeq:lavfi=[" + ",".join(pieces) + "]"
         code = self._command("af", "set", graph)
         if code < 0:
+            self._eq_live_layout = None
+            self._eq_live_state = None
             self.failed.emit("Не удалось включить эквалайзер mpv: " + self._error_text(self._lib, code))
+            return
+        self._eq_live_layout = tuple(f for f, _ in bands)
+        self._eq_live_state = (tuple(bands), preamp)
 
     def set_color(self, params):
         grade = dict(params) if (params and not ColorGrade.is_neutral_params(params)) else None
@@ -10133,11 +10284,11 @@ class PlayerFacade(QObject):
         # continues to draw it into the QImage frame through VideoFrameWidget.
         self.mpv.set_vignette(params if self.active == "mpv" else None)
 
-    def set_equalizer(self, enabled: bool, gains, freqs):
+    def set_equalizer(self, enabled: bool, gains, freqs, preamp_db: float = 0.0):
         if self.active == "mpv":
-            self.mpv.set_equalizer(enabled, gains, freqs)
+            self.mpv.set_equalizer(enabled, gains, freqs, preamp_db)
         else:
-            self.ff.set_equalizer(enabled, gains, freqs)
+            self.ff.set_equalizer(enabled, gains, freqs, preamp_db)
 
     def set_widget_size(self, size):
         self.ff.set_widget_size(size)
@@ -11868,6 +12019,71 @@ CONVERSION_FFMPEG_PROFILES = {
                   "vtt": ("webvtt", "webvtt"), "ttml": ("ttml", "ttml"), "lrc": ("lrc", "srt"),
                   "sub": ("microdvd", "microdvd")},
 }
+# 1.4: FFmpeg не умеет кодировать эти форматы. FFmpeg читает исходник, а файл записывает сам NOP.
+CONVERSION_PYTHON_FORMATS = {("Изображения", "xpm"), ("Изображения", "dds"), ("Субтитры", "sub")}
+# Экспериментальные кодировщики, которые разрешено включать с -strict -2 (DTS: качество ниже, чем у коммерческих).
+CONVERSION_EXPERIMENTAL_OK = {"dca"}
+# 1.4: форматы, которые кодирует отдельная программа. Её нужно положить в папку converters рядом с NOP
+# (можно в подпапку, например converters\\monkeys-audio\\MAC.exe) либо добавить в PATH.
+CONVERSION_EXTERNAL_FORMATS = {
+    ("Аудио", "ape"): ("Monkey's Audio", ("MAC.exe",), "MAC.exe"),
+    ("Аудио", "mpc"): ("Musepack", ("mpcenc.exe", "mpcenc"), "mpcenc.exe"),
+    ("Изображения", "heic"): ("libheif", ("heif-enc.exe", "heif-enc"), "heif-enc.exe"),
+    ("Изображения", "heif"): ("libheif", ("heif-enc.exe", "heif-enc"), "heif-enc.exe"),
+    ("Документы", "ps"): ("Ghostscript", ("gswin64c.exe", "gswin32c.exe", "gs"), "gswin64c.exe"),
+}
+
+
+def find_extra_converter(*names: str) -> str | None:
+    """Ищет дополнительную программу: сначала в converters (и до трёх вложенных папок), затем рядом с NOP,
+    в PATH и в стандартных папках Windows."""
+    root = APP_DIR / "converters"
+    try:
+        for name in names:
+            if (root / name).is_file():
+                return str(root / name)
+        for name in names:
+            for pattern in ("*/" + name, "*/*/" + name, "*/*/*/" + name):
+                for hit in sorted(root.glob(pattern)):
+                    if hit.is_file():
+                        return str(hit)
+    except OSError:
+        log.debug("подавленная ошибка", exc_info=True)
+    for name in names:
+        for candidate in (APP_DIR / name, APP_DIR / "bin" / name):
+            if candidate.is_file():
+                return str(candidate)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    if os.name == "nt":
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+            for name in names:
+                try:
+                    hits = list(Path(base).glob("gs/gs*/bin/" + name)) + list(Path(base).glob("Monkey*/" + name)) \
+                        + list(Path(base).glob("Musepack*/" + name)) + list(Path(base).glob("libheif*/bin/" + name))
+                except OSError:
+                    continue
+                for hit in sorted(hits, reverse=True):
+                    if hit.is_file():
+                        return str(hit)
+    return None
+
+
+def conversion_ascii_dir(path) -> Path:
+    """Старые консольные кодировщики (mpcenc, heif-enc, MAC) плохо понимают кириллицу в путях.
+    В Windows берём короткое (8.3) имя папки; если его нет, возвращаем путь как есть."""
+    path = Path(path)
+    if os.name == "nt":
+        try:
+            import ctypes
+            buffer = ctypes.create_unicode_buffer(1024)
+            if ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024):
+                return Path(buffer.value)
+        except Exception:  # noqa: BLE001
+            log.debug("подавленная ошибка", exc_info=True)
+    return path
 _CONVERSION_FFMPEG_CACHE = {}
 _CONVERSION_FFMPEG_CACHE_LOCK = threading.RLock()
 
@@ -11916,7 +12132,7 @@ def conversion_require_codecs(capabilities, muxer, *codecs):
         if codec not in capabilities["encoders"]:
             raise RuntimeError(conversion_text(f"Эта сборка FFmpeg не содержит кодировщик {codec}.",
                                        f"This FFmpeg build has no {codec} encoder."))
-        if codec in capabilities["experimental"]:
+        if codec in capabilities["experimental"] and codec not in CONVERSION_EXPERIMENTAL_OK:
             raise RuntimeError(conversion_text(f"Кодировщик {codec} экспериментальный и не включается автоматически.",
                                        f"Encoder {codec} is experimental and is not enabled automatically."))
 
@@ -11928,6 +12144,73 @@ def conversion_office_tool():
 
 def conversion_vector_tool():
     return find_converter_tool("inkscape.com", "inkscape.exe", "inkscape")
+
+
+def conversion_inkscape_formats(help_text, tool, ffmpeg_caps=None):
+    """Форматы экспорта Inkscape. Раньше список искали в круглых скобках, и в справке Inkscape 1.x
+    подходила строка «File type(s)», из-за чего находилось пустое множество и всё считалось недоступным."""
+    formats = {"svg", "png", "ps", "eps", "pdf", "emf", "wmf"}  # их умеет любой Inkscape 1.x
+    line = re.search(r"--export-type[^\n]*", help_text or "")
+    if line:
+        formats |= set(re.findall(r"\b(svg|png|ps|eps|pdf|emf|wmf|dxf)\b", line.group(0).lower()))
+    try:
+        base = Path(tool).resolve().parent.parent
+        if (base / "share" / "inkscape" / "extensions" / "dxf_outlines.inx").is_file():
+            formats.add("dxf")
+    except OSError:
+        pass
+    # JPEG и WebP: Inkscape рисует PNG, а FFmpeg сжимает его в нужный формат.
+    if ffmpeg_caps:
+        if "mjpeg" in ffmpeg_caps.get("encoders", ()):
+            formats.add("jpg")
+        if "libwebp" in ffmpeg_caps.get("encoders", ()):
+            formats.add("webp")
+    return formats
+
+
+def write_microdvd_from_srt(srt_path, dest, fps=25.0):
+    """SRT -> MicroDVD (.sub). FFmpeg не имеет кодировщика MicroDVD, поэтому файл пишем сами."""
+    pattern = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)")
+
+    def millis(h, m, sec, frac):
+        return ((int(h) * 60 + int(m)) * 60 + int(sec)) * 1000 + int(frac.ljust(3, "0")[:3])
+
+    lines = Path(srt_path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
+    cues, index = [], 0
+    while index < len(lines):
+        match = pattern.search(lines[index])
+        index += 1
+        if not match:
+            continue
+        start, end = millis(*match.groups()[:4]), millis(*match.groups()[4:])
+        text = []
+        while index < len(lines) and lines[index].strip():
+            text.append(lines[index].strip())
+            index += 1
+        body = "|".join(text)
+        italic = bool(re.search(r"<i>|\{\\i1\}", body, re.I))
+        body = re.sub(r"<[^>]+>|\{\\[^}]*\}", "", body).strip()
+        if body:
+            cues.append((round(start * fps / 1000) + 1, round(end * fps / 1000) + 1, ("{y:i}" if italic else "") + body))
+    if not cues:
+        raise RuntimeError(conversion_text("В субтитрах нет реплик для записи в SUB.", "The subtitles contain no cues to write as SUB."))
+    out = ["{1}{1}%.3f" % fps]
+    out += ["{%d}{%d}%s" % (a, max(b, a + 1), t) for a, b, t in cues]
+    Path(dest).write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def write_dds_from_qimage(image, dest):
+    """Несжатый DDS (32 бита, BGRA). FFmpeg DDS не кодирует."""
+    import struct
+    image = image.convertToFormat(QImage.Format.Format_ARGB32)
+    width, height = image.width(), image.height()
+    pointer = image.constBits()
+    pointer.setsize(image.sizeInBytes())
+    header = b"DDS " + struct.pack("<I", 124) + struct.pack("<I", 0x100F) + struct.pack("<II", height, width)
+    header += struct.pack("<I", width * 4) + struct.pack("<II", 0, 0) + b"\0" * 44
+    header += struct.pack("<IIIIIIIII", 32, 0x41, 0, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000, 0)[:32]
+    header += struct.pack("<I", 0x1000) + struct.pack("<IIII", 0, 0, 0, 0)
+    Path(dest).write_bytes(header + bytes(pointer))
 
 
 def conversion_office_filters(tool):
@@ -12347,6 +12630,12 @@ class ConverterWorker(QThread):
             raise RuntimeError(conversion_text("Не удалось прочитать исходник: " + redact_diagnostic(getattr(message, "ru", message)),
                                        "Could not read input: " + redact_diagnostic(getattr(message, "en", message))))
         muxer = profile[0]
+        if (self.category, self.target_ext) in CONVERSION_EXTERNAL_FORMATS:
+            self._convert_external_format(caps, source, dest, info)
+            return
+        if (self.category, self.target_ext) in CONVERSION_PYTHON_FORMATS:
+            self._convert_python_format(caps, source, dest, info)
+            return
         progress_duration = info.get("duration")
         args = [caps["tool"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-progress", "pipe:1", "-stats_period", "0.5", "-nostats",
@@ -12599,6 +12888,10 @@ class ConverterWorker(QThread):
                 raise RuntimeError(conversion_text("В исходнике нет аудиодорожек.", "The input has no audio tracks."))
             conversion_require_codecs(caps, muxer, profile[1])
             args += ["-vn", "-sn", "-map", "0:a:0", "-c:a", profile[1]]
+            if profile[1] in CONVERSION_EXPERIMENTAL_OK:
+                args += ["-strict", "-2"]
+                self._conversion_notice("DTS кодируется экспериментальным кодировщиком FFmpeg: качество ниже, чем у коммерческих DTS-кодеров.",
+                                        "DTS is encoded with FFmpeg's experimental encoder: quality is lower than commercial DTS encoders.")
             if self.target_ext == "amr":
                 args += ["-ar", "8000", "-ac", "1", "-b:a", "12.2k"]
             total = int(self.video_options.get("total_bitrate_kbps", 0) or 0)
@@ -12640,7 +12933,116 @@ class ConverterWorker(QThread):
 
 
 
+    def _convert_external_format(self, caps, source: Path, dest: Path, info) -> None:
+        """APE, MPC, HEIC/HEIF: FFmpeg готовит WAV или PNG, а кодирует отдельная программа из папки converters."""
+        title, names, exe = CONVERSION_EXTERNAL_FORMATS[(self.category, self.target_ext)]
+        tool = find_extra_converter(*names)
+        if not tool:
+            raise RuntimeError(conversion_text(f"Нужна программа {title} ({exe}). Положите её в папку converters рядом с NOP.",
+                                               f"{title} ({exe}) is required. Put it into the converters folder next to NOP."))
+        work = conversion_ascii_dir(self._work_root)
+        base = [caps["tool"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source)]
+        result = work / ("nop-encoded." + self.target_ext)
+        if self.category == "Аудио":
+            if not info.get("audio_tracks"):
+                raise RuntimeError(conversion_text("В исходнике нет аудиодорожек.", "The input has no audio tracks."))
+            wav = work / "nop-audio.wav"
+            extra = []
+            if self.target_ext == "mpc":  # Musepack: 1-2 канала, 44.1 или 48 кГц
+                extra = ["-af", "aformat=channel_layouts=mono|stereo:sample_rates=44100|48000"]
+            self._run_command(base + ["-vn", "-sn", "-map", "0:a:0", "-c:a", "pcm_s16le"] + extra + ["-f", "wav", str(wav)],
+                              progress_duration=info.get("duration"), progress_name=source.name)
+            if self.target_ext == "ape":
+                command = [tool, str(wav), str(result), "-c2000"]
+            else:
+                command = [tool, "--quality", "5", str(wav), str(result)]
+        else:
+            if info.get("video_codec", "неизвестно") == "неизвестно":
+                raise RuntimeError(conversion_text("В исходнике нет изображения.", "The input has no image stream."))
+            png = work / "nop-image.png"
+            self._run_command(base + ["-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-c:v", "png", "-f", "image2", str(png)],
+                              progress_duration=info.get("duration"), progress_name=source.name)
+            command = [tool, str(png), "-o", str(result), "-q", "80"]
+        try:
+            self._run_command(command)
+        except RuntimeError as exc:
+            if "No HEVC encoder" in str(exc):
+                raise RuntimeError(conversion_text(
+                    "Эта сборка heif-enc не содержит кодировщика HEVC (x265). Нужна сборка libheif с x265.",
+                    "This heif-enc build has no HEVC encoder (x265). Use a libheif build with x265.")) from None
+            raise
+        if not result.is_file() or not result.stat().st_size:
+            raise RuntimeError(conversion_text(f"{title} не создал файл .{self.target_ext}.", f"{title} did not create .{self.target_ext}."))
+        shutil.move(str(result), str(dest))
+
+    def _convert_document_ps(self, source: Path, dest: Path) -> None:
+        """PostScript: документ -> PDF (LibreOffice, если это не PDF) -> PS (Ghostscript)."""
+        gs = find_extra_converter(*CONVERSION_EXTERNAL_FORMATS[("Документы", "ps")][1])
+        if not gs:
+            raise RuntimeError(conversion_text("Нужна программа Ghostscript (gswin64c.exe). Положите её в папку converters рядом с NOP.",
+                                               "Ghostscript (gswin64c.exe) is required. Put it into the converters folder next to NOP."))
+        work = conversion_ascii_dir(self._work_root)
+        pdf = work / "nop-input.pdf"
+        if source.suffix.lower() == ".pdf":
+            shutil.copyfile(source, pdf)
+        else:
+            office = conversion_office_tool()
+            if not office:
+                raise RuntimeError(conversion_text("Для этого документа нужен LibreOffice (получение PDF перед PostScript).",
+                                                   "LibreOffice is required for this document (PDF is made before PostScript)."))
+            step = Path(self._work_root) / "ps-step"
+            step.mkdir(exist_ok=True)
+            profile = Path(self._work_root) / "office-profile-ps"
+            self._run_command([office, "-env:UserInstallation=" + profile.resolve().as_uri(), "--headless", "--norestore",
+                               "--nodefault", "--nofirststartwizard", "--convert-to", "pdf", "--outdir", str(step), str(source)])
+            found = [p for p in step.iterdir() if p.is_file() and p.suffix.lower() == ".pdf"]
+            if len(found) != 1:
+                raise RuntimeError(conversion_text("LibreOffice не создал PDF для PostScript.", "LibreOffice did not create the PDF for PostScript."))
+            shutil.copyfile(found[0], pdf)
+        result = work / "nop-encoded.ps"
+        self._run_command([gs, "-dBATCH", "-dNOPAUSE", "-dSAFER", "-sDEVICE=ps2write", "-sOutputFile=" + str(result), str(pdf)])
+        if not result.is_file() or not result.stat().st_size:
+            raise RuntimeError(conversion_text("Ghostscript не создал файл .ps.", "Ghostscript did not create .ps."))
+        shutil.move(str(result), str(dest))
+
+    def _convert_python_format(self, caps, source: Path, dest: Path, info) -> None:
+        """XPM, DDS и SUB: FFmpeg читает исходник во временный SRT/PNG, а результат пишет NOP."""
+        work = Path(self._work_root)
+        base = [caps["tool"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source)]
+        if self.category == "Субтитры":
+            if not info.get("subtitle_tracks"):
+                raise RuntimeError(conversion_text("В исходнике нет субтитров.", "The input has no subtitle tracks."))
+            temp = work / "nop-subtitles.srt"
+            self._run_command(base + ["-vn", "-an", "-map", "0:s:0", "-c:s", "srt", "-f", "srt", str(temp)],
+                              progress_duration=info.get("duration"), progress_name=source.name)
+            write_microdvd_from_srt(temp, dest)
+            self._conversion_notice("SUB (MicroDVD) хранит время в кадрах: записан файл для 25 кадров/с, это указано в первой строке.",
+                                    "SUB (MicroDVD) stores time in frames: the file is written for 25 fps, as stated on its first line.")
+        else:
+            if info.get("video_codec", "неизвестно") == "неизвестно":
+                raise RuntimeError(conversion_text("В исходнике нет изображения.", "The input has no image stream."))
+            temp = work / "nop-image.png"
+            self._run_command(base + ["-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-c:v", "png", "-f", "image2", str(temp)],
+                              progress_duration=info.get("duration"), progress_name=source.name)
+            image = QImage(str(temp))
+            if image.isNull():
+                raise RuntimeError(conversion_text("Не удалось прочитать промежуточное изображение.", "Could not read the intermediate image."))
+            if self.target_ext == "xpm":
+                # XPM хранит палитру в тексте; для фотографий ограничиваем её 256 цветами, иначе файл огромный.
+                indexed = image.convertToFormat(QImage.Format.Format_Indexed8)
+                if not indexed.save(str(dest), "XPM"):
+                    raise RuntimeError(conversion_text("Qt не смог записать XPM.", "Qt could not write XPM."))
+            else:
+                write_dds_from_qimage(image, dest)
+        if not dest.is_file() or not dest.stat().st_size:
+            raise RuntimeError(conversion_text(f"Не удалось создать .{self.target_ext}.", f"Could not create .{self.target_ext}."))
+
     def _convert_office(self, source: Path, dest: Path) -> None:
+        if self.target_ext == "ps":
+            self._convert_document_ps(source, dest)
+            return
         office = conversion_office_tool()
         if not office:
             raise RuntimeError(conversion_text("Для документов нужен LibreOffice.", "LibreOffice is required for documents."))
@@ -12677,7 +13079,20 @@ class ConverterWorker(QThread):
         inkscape = conversion_vector_tool()
         if not inkscape:
             raise RuntimeError(conversion_text('Для векторной графики нужен Inkscape.', 'Inkscape is required for vector graphics.'))
-        self._run_command([inkscape, str(source), "--export-filename=" + str(dest)])
+        if self.target_ext in {"jpg", "webp"}:
+            # Inkscape экспортирует только PNG; JPEG/WebP получаем вторым шагом через FFmpeg.
+            caps = conversion_ffmpeg_capabilities(self._run_command)
+            png = Path(self._work_root) / "nop-vector.png"
+            extra = ["--export-background=white", "--export-background-opacity=1"] if self.target_ext == "jpg" else []
+            self._run_command([inkscape, str(source), "--export-filename=" + str(png)] + extra)
+            if not png.is_file() or png.stat().st_size == 0:
+                raise RuntimeError(conversion_text("Inkscape не создал промежуточный PNG.", "Inkscape did not create the intermediate PNG."))
+            codec, muxer = ("mjpeg", "image2") if self.target_ext == "jpg" else ("libwebp", "webp")
+            conversion_require_codecs(caps, muxer, codec)
+            self._run_command([caps["tool"], "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", str(png),
+                               "-frames:v", "1", "-c:v", codec, "-f", muxer, str(dest)])
+        else:
+            self._run_command([inkscape, str(source), "--export-filename=" + str(dest)])
         if not dest.exists() or dest.stat().st_size == 0:
             raise RuntimeError(conversion_text(f"Inkscape не создал файл .{self.target_ext}.", f"Inkscape did not create .{self.target_ext}."))
 
@@ -12706,7 +13121,7 @@ else:
       ".fbx":["import_scene.fbx"], ".obj":["wm.obj_import","import_scene.obj"],
       ".stl":["wm.stl_import","import_mesh.stl"], ".ply":["wm.ply_import","import_mesh.ply"],
       ".gltf":["import_scene.gltf"], ".glb":["import_scene.gltf"],
-      ".dae":["wm.collada_import","import_scene.dae"], ".3ds":["import_scene.autodesk_3ds"],
+      ".dae":["wm.collada_import","import_scene.dae","assetkit.import_assetkit"], ".3ds":["import_scene.max3ds","import_scene.autodesk_3ds"],
       ".abc":["wm.alembic_import"], ".usd":["wm.usd_import"], ".usda":["wm.usd_import"],
       ".usdc":["wm.usd_import"], ".x3d":["import_scene.x3d"], ".wrl":["import_scene.x3d"]
     }
@@ -12714,14 +13129,15 @@ else:
     for path in import_ops.get(src_ext, []):
         op = getop(path)
         if op:
-            op(filepath=src); found = True; break
+            # AssetKit builds objects from UI timers by default; there is no UI here, so build synchronously
+            op(filepath=src, **({"build_mode": "BLOCKING"} if path.startswith("assetkit.") else {})); found = True; break
     if not found: raise RuntimeError("Импорт .%s не поддерживается установленной версией Blender или её дополнениями" % src_ext.lstrip("."))
 export_ops = {
   ".fbx":[("export_scene.fbx", {})], ".obj":[("wm.obj_export", {}), ("export_scene.obj", {})],
   ".stl":[("wm.stl_export", {}), ("export_mesh.stl", {})],
   ".ply":[("wm.ply_export", {}), ("export_mesh.ply", {})],
-  ".dae":[("wm.collada_export", {}), ("export_scene.dae", {})],
-  ".3ds":[("export_scene.autodesk_3ds", {})], ".abc":[("wm.alembic_export", {})],
+  ".dae":[("wm.collada_export", {}), ("export_scene.dae", {}), ("assetkit.export_assetkit", {"export_format": "DAE"})],
+  ".3ds":[("export_scene.max3ds", {}), ("export_scene.autodesk_3ds", {})], ".abc":[("wm.alembic_export", {})],
   ".usd":[("wm.usd_export", {})], ".usda":[("wm.usd_export", {})], ".usdc":[("wm.usd_export", {})],
   ".x3d":[("export_scene.x3d", {})], ".wrl":[("export_scene.x3d", {})]
 }
@@ -13026,9 +13442,7 @@ class ConversionCapabilityProbe(ConverterWorker):
                     vector = conversion_vector_tool()
                     if vector:
                         help_text = self._run_command([vector, "--help"], timeout=90, capture_limit=2*1024*1024)
-                        match = re.search(r"--export-type[\s\S]{0,500}?\(([^)]+)\)", help_text)
-                        if match:
-                            result["vector"] = set(re.findall(r"\b(?:svg|pdf|eps|ps|png|emf|wmf|dxf|jpg|jpeg|webp)\b", match.group(1).lower()))
+                        result["vector"] = conversion_inkscape_formats(help_text, vector, result.get("ffmpeg"))
                     else:
                         result["errors"]["vector"] = conversion_text("Inkscape не найден", "Inkscape not found")
                 except DownloadCancelled:
@@ -13060,8 +13474,8 @@ class ConversionCapabilityProbe(ConverterWorker):
                     if blender:
                         operators = {"fbx": ["export_scene.fbx"], "obj": ["wm.obj_export", "export_scene.obj"],
                             "stl": ["wm.stl_export", "export_mesh.stl"], "ply": ["wm.ply_export", "export_mesh.ply"],
-                            "gltf": ["export_scene.gltf"], "glb": ["export_scene.gltf"], "dae": ["wm.collada_export", "export_scene.dae"],
-                            "3ds": ["export_scene.autodesk_3ds"], "abc": ["wm.alembic_export"], "usd": ["wm.usd_export"],
+                            "gltf": ["export_scene.gltf"], "glb": ["export_scene.gltf"], "dae": ["wm.collada_export", "export_scene.dae", "assetkit.export_assetkit"],
+                            "3ds": ["export_scene.max3ds", "export_scene.autodesk_3ds"], "abc": ["wm.alembic_export"], "usd": ["wm.usd_export"],
                             "usda": ["wm.usd_export"], "usdc": ["wm.usd_export"], "x3d": ["export_scene.x3d"], "wrl": ["export_scene.x3d"], "blend": ["wm.save_as_mainfile"]}
                         code = "import bpy,json\nops=" + repr(operators) + "\nfound=[]\nfor ext,paths in ops.items():\n for path in paths:\n  try:\n   op=bpy.ops\n   for part in path.split('.'): op=getattr(op,part)\n   op.get_rna_type();found.append(ext);break\n  except Exception: pass\nprint('NOP_FORMATS='+json.dumps(found))\n"
                         script = self._work_root / "blender-formats.py"
@@ -13678,7 +14092,7 @@ def ui_text(ru, en):
 # ---------- documentation for the capabilities present in this file ----------
 NOP_HELP = {
     "ru": {
-        "main": """<h2>NOP — NikOmniPlayer 1.3</h2>
+        "main": """<h2>NOP — NikOmniPlayer 1.4</h2>
 <p>Локальный аудио- и видеоплеер с загрузками, эквалайзером, цветокоррекцией и инструментами преобразования файлов.</p>
 <h3>Начните за минуту</h3><ol>
 <li>Откройте «Список треков» (Ctrl+T), добавьте папку и отметьте её как источник. Запустите файл двойным щелчком или Enter.</li>
@@ -13696,7 +14110,7 @@ NOP_HELP = {
 <h3>Список треков</h3><p>Поиск и фильтры действуют на добавленные файлы. Отмечайте папки в «Воспроизведение также из». Контекстное меню: свойства, открыть папку, переименовать, удалить, скопировать ссылку, если она известна из имени файла. Порядок воспроизведения использует этот список.</p>
 <h3>Настройки загрузки</h3><p>YouTube \\ Rutube \\ VK Video (один пункт: площадка определяется по ссылке), TikTok, Instagram, Spotify, прямой HTTP(S)-URL и «Другие ссылки» (любой сайт, который поддерживает yt-dlp). Типы ссылок и качество зависят от сервиса. Cookies читаются из cookies.txt. Spotify предлагает отдельные формат, битрейт и авторизацию. Инструкции по cookies, Spotify Client ID и прямым ссылкам открываются тёплыми значками «i» без надписи; наведите курсор для подсказки. После заполнения обязательных полей становится доступна кнопка «Скачать».</p><p><b>Фрагмент:</b> для одного видео и прямой ссылки поля «Начало» и «Конец» (ЧЧ:ММ:СС; 123456 → 12:34:56) скачивают только отрезок через FFmpeg без перекодирования; пустые поля — видео целиком. Начало отреза округляется до ближайшего ключевого кадра. <b>Общий битрейт</b> (видео + звук) выбирает среди потоков, подходящих по разрешению, FPS и кодеку, самый высокий, средний, самый низкий или ближайший к указанному (Кбит/с или Мбит/с); перекодирования нет, а точное значение источник может не предоставлять.</p>
 <h3>Загрузки</h3><p>Видны три целые карточки: название, скачанный/общий объём в МБ или ГБ, текущий статус и полоса прогресса. Статус рядом с объёмом показывает «Загружается», «Обработка», «Готово», «Пауза», «Ошибка» или другой текущий этап. Наведение раскрывает подробности: источник, этап, скорость, оставшееся время и сообщения, если они известны. Один полный шаг колёсика прокручивает три карточки; у границы списка прокрутка ограничивается оставшимися строками.</p><p>После 100% передачи могут продолжаться объединение и обработка — дождитесь «Готово». Шкала без процента означает активную операцию неизвестной длительности. Правой кнопкой можно отменить элемент или переместить ожидающий. Пауза позволяет продолжить задание; её применение к уже начатой обработке может задержаться. «Остановить загрузки» завершает всё задание.</p>
-<h3>Эквалайзер: в плеере и вне его</h3><p>Откройте Ctrl+E и выберите область обработки. <b>«Только NOP»</b> меняет звук аудио и видео внутри плеера. <b>«Всё устройство»</b> работает через установленный пользователем Equalizer APO в Windows: звук браузера, другого плеера и других приложений обрабатывается на выбранных динамиках или наушниках, если их вывод проходит через APO. Запускать трек в NOP для этого не требуется; NOP не переключает звуковой выход других программ.</p><p>Полосы и пресеты общие для обоих режимов. Можно выбирать готовые пресеты, сохранять и удалять свои, добавлять и удалять частоты, задавать усиление ползунками или числами. Кнопка включения управляет EQ. В системном режиме внутренний EQ NOP выключен, чтобы избежать двойной обработки. Подключение, проверка звука и отключение находятся в «Подключение APO»; значок «i» открывает инструкцию с двумя вкладками.</p>
+<h3>Эквалайзер: в плеере и вне его</h3><p>Откройте Ctrl+E и выберите область обработки. <b>«Только NOP»</b> меняет звук аудио и видео внутри плеера. <b>«Всё устройство»</b> работает через установленный пользователем Equalizer APO в Windows: звук браузера, другого плеера и других приложений обрабатывается на выбранных динамиках или наушниках, если их вывод проходит через APO. Запускать трек в NOP для этого не требуется; NOP не переключает звуковой выход других программ.</p><p>Полосы и пресеты общие для обоих режимов. Можно выбирать готовые пресеты, сохранять и удалять свои, добавлять и удалять частоты, задавать усиление ползунками или числами. Предусиление (от −30 до +30 дБ, по умолчанию 0) есть в обоих режимах и действует даже при выключенном EQ. Кнопка включения управляет EQ. В системном режиме внутренний EQ NOP выключен, чтобы избежать двойной обработки. Подключение, проверка звука и отключение находятся в «Подключение APO»; инструкция открывается там же, во вкладках окна.</p>
 <h3>Цветокоррекция</h3><p>Пресеты, сила эффекта и ручные параметры; кнопка сравнения показывает оригинал. На mpv фильтры применяются его видеотрактом, Qt использует обработку кадров.</p>
 <h3>Конвертация</h3><p>Преобразование видео, аудио, изображений, документов, 3D-моделей и других перечисленных в списке категорий. Добавьте файлы, выберите категорию и выходной формат, затем папку результата кнопкой со значком папки. В списке помещаются три полные строки; остальные доступны прокруткой. Исходники не перезаписываются. Возможность конкретного формата зависит от установленного внешнего инструмента; найденные движки показаны в панели.</p>
 <h3>Перекодирование</h3><p>Отдельная панель для контейнера, кодирования видео, аудиодорожек и субтитров, разрешения, FPS, битрейтов, качества, паузы и остановки. Есть профили разрешения и защита от увеличения исходника. В очереди видны три полных файла, в списке аудио — две полные карточки дорожек; остальные доступны прокруткой. Для дорожек отдельно выбираются включение, кодек и битрейт. «Общий битрейт → Авто» оставляет обычные настройки; числовая цель рассчитывает видеобитрейт с учётом выбранного звука и контейнера. GPU-пункты требуют соответствующего оборудования и сборки FFmpeg.</p><p>Папка результата выбирается кнопкой со значком папки. Значок «i» открывает подробную инструкцию. Предпросмотр показывает исходник без звука и имеет собственные паузу, перемотку и полноэкранный режим; он не показывает результат выбранных настроек кодирования и не управляет основным плеером.</p>
@@ -13718,7 +14132,7 @@ NOP_HELP = {
 <h3>Если что-то пошло не так</h3><p>Посмотрите этап и ошибку в карточке. «Обновление N с назад» показывает отсутствие новых событий, а не доказательство зависания. 401/403 обычно требуют проверки прав/авторизации; 429 — ожидания и меньшей параллельности. Проверьте свободное место, доступность каталога, FFmpeg, Deno и libmpv. При повреждённом файле попробуйте другое медиа. <a href='spotify-help'>Настройка Spotify и ошибки входа</a>.</p>""",
     },
     "en": {
-        "main": """<h2>NOP — NikOmniPlayer 1.3</h2><p>A local audio/video player with downloads, EQ, color correction and file conversion tools.</p>
+        "main": """<h2>NOP — NikOmniPlayer 1.4</h2><p>A local audio/video player with downloads, EQ, color correction and file conversion tools.</p>
 <h3>Quick start</h3><ol><li>Open Tracks (Ctrl+T), add a folder, check it as a playback source and double-click a file or press Enter.</li><li>Open Download settings (Ctrl+D). Select the service, URL type, destination, quality and cookies.txt where required. The red button becomes available when inputs are valid.</li><li>Open Downloads (Ctrl+Shift+D). Cards show transfer, merging and processing separately, including activity after 100% transfer.</li></ol>
 <h3>Useful tools</h3><ul><li>Listen / Download / All profiles switch the panel layout. Press the same profile again to restore the previous layout.</li><li>0.5×–2× playback, repeat-one, shuffle, sequential order and per-file resume positions.</li><li>Double-click video for fullscreen with auto-hiding controls; Esc returns to the player.</li></ul>
 <h3>Make it yours</h3><p>Settings (Ctrl+,) provides RU/EN, classic/cosmic/lavender/Jet Black–Orchid/Wine Ash–Turquoise themes and playback preferences. Profile and side panels remain independent; video keeps a 256×144 minimum. The download folder is not added to your playback library automatically.</p>""",
@@ -13729,7 +14143,7 @@ NOP_HELP = {
 <h3>Tracks</h3><p>Search and filter added files. Check folders under “Play also from”. The context menu offers properties, folder, rename, delete and a source link when recoverable from the filename. Playback order applies to this list.</p>
 <h3>Download settings</h3><p>YouTube \\ Rutube \\ VK Video (one entry: the site is detected from the link), TikTok, Instagram, Spotify, direct HTTP(S) media URLs and “Other links” (any site supported by yt-dlp). Available URL types and quality depend on the source. Cookies come from cookies.txt. Spotify has its own format, bitrate and authorization. Warm-colored icon-only “i” buttons open cookies, Spotify Client ID and direct-URL instructions; hover for their descriptions. Download becomes available after required inputs are valid.</p><p><b>Clip:</b> for a single video or a direct link, the “Start” and “End” fields (HH:MM:SS; 123456 → 12:34:56) download only that segment through FFmpeg without re-encoding; empty fields mean the whole video. The clip start snaps to the nearest keyframe. <b>Video bitrate</b> picks, among the streams matching the profile, resolution and codec, the highest, middle, lowest or closest to the requested bitrate (kbit/s or Mbit/s); audio is untouched, nothing is re-encoded, and the source may not offer the exact value.</p>
 <h3>Downloads</h3><p>Three complete cards show the title, downloaded/total MB or GB, current status and progress bar. Beside the size, the status reads Downloading, Processing, Done, Paused, Error or another current stage. Hover for available source, detailed stage, speed, time remaining and messages. One full mouse-wheel detent scrolls three cards; at a list boundary movement is limited to the remaining rows.</p><p>Merging and processing may continue after 100% transfer; wait for Done. An indeterminate bar shows an operation without measurable percentage. Right-click to cancel one item or reorder a pending item. Pause allows the task to resume, although processing already underway can delay it. Stop downloads ends the whole job.</p>
-<h3>Equalizer: inside and outside the player</h3><p>Open Ctrl+E and choose the processing scope. <b>NOP only</b> changes audio/video sound inside the player. <b>Entire device</b> uses user-installed Equalizer APO on Windows: browsers, other players and other applications are processed on the selected speakers or headphones when their audio path passes through APO. NOP does not need to play a track for this to work, and it does not change other applications’ output routing.</p><p>Both modes share bands and presets. Select built-in presets, save/delete your own, add/remove frequencies and adjust gains with sliders or numbers. The enable button controls EQ. System mode disables NOP’s internal EQ to avoid double processing. APO connection contains connection, sound-test and disconnection controls; the “i” icon opens the two-tab guide.</p>
+<h3>Equalizer: inside and outside the player</h3><p>Open Ctrl+E and choose the processing scope. <b>NOP only</b> changes audio/video sound inside the player. <b>Entire device</b> uses user-installed Equalizer APO on Windows: browsers, other players and other applications are processed on the selected speakers or headphones when their audio path passes through APO. NOP does not need to play a track for this to work, and it does not change other applications’ output routing.</p><p>Both modes share bands and presets. Select built-in presets, save/delete your own, add/remove frequencies and adjust gains with sliders or numbers. The preamp (−30 to +30 dB, 0 by default) exists in both modes and works even with EQ off. The enable button controls EQ. System mode disables NOP’s internal EQ to avoid double processing. APO connection contains connection, sound-test and disconnection controls; the guide opens in the same window, in its tabs.</p>
 <h3>Color correction</h3><p>Presets, effect strength, manual controls and original/processed comparison. mpv uses its video filters; Qt processes decoded frames.</p>
 <h3>Converter</h3><p>Video, audio, images, documents, 3D and other listed categories. Add files, select a category and output format, then choose a destination with the folder icon button. The list fits three complete rows; scroll to the others. Originals are not overwritten. Actual format support depends on installed external tools; detected engines are shown in the panel.</p>
 <h3>Transcoding</h3><p>A separate panel for container, video encoding, audio/subtitles, resolution, FPS, bitrates, quality, pause and stop. Resolution profiles and protection against upscaling are available. The queue fits three complete files; the audio list fits two complete track cards. Scroll to the others. Each audio track has its own enable switch, codec and bitrate. Total bitrate → Auto keeps normal settings; a numeric target calculates video bitrate accounting for selected audio and container overhead. GPU choices require matching hardware and an FFmpeg build.</p><p>Choose the output folder with the folder icon button; the “i” icon opens detailed instructions. Preview shows the muted original and has independent pause, seeking and fullscreen controls. It does not show the output of the chosen encoding settings or control the main player.</p>
@@ -13826,7 +14240,7 @@ INFORMATION_GUIDES = {
 <li>В списке площадок выберите <b>«Загрузка видео»</b>.</li>
 <li>Вставьте скопированный адрес в поле <b>«Прямой URL видео или потока (https://…)»</b>. Адрес должен начинаться с http:// или https://. Ссылки blob:, data: и file: не подходят.</li>
 <li>Выберите папку, режим «Видео + аудио», «Видео» или «Аудио», качество, контейнер и другие применимые параметры. Прямая ссылка на один файл обычно имеет только исходное качество; NOP не создаёт отсутствующие варианты качества. Cookies необязательны.</li>
-<li>Нажмите <b>«Скачать»</b>. Сначала NOP проверит ответ сервера. Затем используйте обычную панель <b>«Очередь и прогресс»</b>, паузу загрузок и повтор ошибок.</li></ol>
+<li>Нажмите <b>«Скачать»</b>. Сначала NOP проверит ответ сервера. Затем используйте обычную панель <b>«Очередь и прогресс»</b>, и паузу загрузок. Чтобы повторить неудавшееся, нажмите «Скачать» ещё раз: готовые файлы пропускаются.</li></ol>
 <h2>Ограничения и ошибки</h2>
 <p>Поддерживаются распознаваемые медиафайлы и некоторые незашифрованные HLS/DASH-потоки, которые понимает установленный yt-dlp. Для объединения дорожек и конвертации нужен тот же FFmpeg, что и в обычном загрузчике: <a href="https://ffmpeg.org/download.html">официальная страница FFmpeg</a>. Описание загрузчика: <a href="https://github.com/yt-dlp/yt-dlp">официальный проект yt-dlp</a>.</p>
 <p>Некоторые сайты используют временные адреса, отдельные дорожки, потоковое воспроизведение, обязательный Referer или авторизацию. Адрес может истечь; получите его заново. Ошибка 403/401 означает, что сервер не разрешил запрос. HTML-страницы, произвольные документы и неподдерживаемые ответы отклоняются; другой источник автоматически не подставляется.</p>
@@ -13845,7 +14259,7 @@ INFORMATION_GUIDES = {
 <li>Select <b>Video download</b> in the platform list.</li>
 <li>Paste the copied address into <b>Direct video or stream URL (https://…)</b>. Use http:// or https://; blob:, data: and file: URLs are not supported.</li>
 <li>Choose the output folder, Video + audio / Video / Audio, quality, container and applicable settings. A single direct file usually offers only its original quality; NOP cannot create unavailable variants. Cookies are optional.</li>
-<li>Click <b>Download</b>. NOP checks the server response first. Then use the existing <b>Queue and progress</b> panel, download pause and retry controls.</li></ol>
+<li>Click <b>Download</b>. NOP checks the server response first. Then use the existing <b>Queue and progress</b> panel, and the download pause control. To retry anything that failed, press <b>Download</b> again: finished files are skipped.</li></ol>
 <h2>Limitations and troubleshooting</h2>
 <p>Recognizable media files and some unencrypted HLS/DASH streams supported by installed yt-dlp can work. Merging and conversion require the same FFmpeg as regular downloads: <a href="https://ffmpeg.org/download.html">official FFmpeg downloads</a>. Downloader documentation: <a href="https://github.com/yt-dlp/yt-dlp">official yt-dlp project</a>.</p>
 <p>Some sites use expiring URLs, separate tracks, streaming, a required Referer or authentication. Obtain a new URL if it expires. HTTP 403/401 means the server denied access. HTML pages, arbitrary documents and unsupported responses are rejected; NOP will not silently select another source.</p>
@@ -14075,8 +14489,8 @@ INFORMATION_GUIDES['system_eq'] = {
             'Нажмите <b>Подключить</b>. Если APO не назначен, откроется <b>Configurator / Device Selector</b>: на вкладке Playback devices отметьте только выбранное устройство, сохраните OK. Не меняйте другие отметки. Перезапустите Windows, если это требуется или обработка не заработала.',
             'Снова нажмите <b>Подключить</b>. Проверьте имя устройства и каталог, подтвердите резервную копию и запись NOP. Для защищённой папки отдельно подтвердите помощник и запрос <b>UAC</b>. При отказе конфигурация не заменяется; повторных автоматических запросов нет.',
             'Нажмите <b>Проверить подключение</b>. Включите тихую музыку в другом приложении на этом устройстве в общем режиме и согласитесь на временное ослабление ещё на 12 дБ. Подтвердите, стало ли тише. Только после проверки файлов, привязки и вашего подтверждения NOP показывает <b>Подключено</b>.',
-            'Изменяйте частоты, усиления и пресеты как обычно: через 650 мс после последнего движения изменения записываются автоматически. Включатель EQ управляет системной кривой; внутренний EQ NOP отключён. Постоянный запас <b>−15 дБ</b> сохраняется и при EQ ВЫКЛ.',
-            'Чтобы сменить устройство, сначала нажмите <b>Отключить</b>, затем выберите другое и подключите его. Перед отключением уменьшите громкость Windows: запас −15 дБ будет снят. <b>Восстановить настройки</b> удаляет только блок NOP, сохраняя ваши более поздние правки и резервную копию.',
+            'Изменяйте частоты, усиления и пресеты как обычно: через 650 мс после последнего движения изменения записываются автоматически. Включатель EQ управляет системной кривой; внутренний EQ NOP отключён. Предусиление (ползунок над эквалайзером, от −30 до +30 дБ, по умолчанию 0) сохраняется и при EQ ВЫКЛ.',
+            'Чтобы сменить устройство, сначала нажмите <b>Отключить</b>, затем выберите другое и подключите его. Перед отключением уменьшите громкость Windows: предусиление будет снято. Отключение удаляет только блок NOP, сохраняя ваши более поздние правки и резервную копию.',
             'Ручной резервный сценарий: нажмите <b>Экспорт эквалайзера</b>, сохраните NOP_equalizer_export.txt, сделайте копию config.txt и через Блокнот от администратора добавьте Include вручную. Ограничьте действие командой Device с GUID нужного устройства, выберите Stage и Channel, восстановите стандартные Device/Stage/Channel перед чужими настройками. Оставьте NOP в режиме «Всё устройство», чтобы внутренний EQ не дублировал APO. Ручной экспорт не синхронизируется. Для автоматического подключения сначала удалите вашу ручную Include и переименуйте ручной экспорт.']) ,
         'en': guide_steps('Connect system equalization', [
             'Lower the volume. Download and install <b>Equalizer APO</b> yourself from the <a href="https://sourceforge.net/projects/equalizerapo/">official project page</a>. NOP does not install Windows components.',
@@ -14084,22 +14498,22 @@ INFORMATION_GUIDES['system_eq'] = {
             'Click <b>Connect</b>. If APO is not assigned, <b>Configurator / Device Selector</b> opens: in Playback devices select only the intended endpoint, then OK. Preserve other selections. Restart Windows if requested or if processing does not work.',
             'Click <b>Connect</b> again. Review the endpoint and folder; approve backup and NOP configuration. For a protected folder separately approve the helper and <b>UAC</b>. Declining does not replace the configuration and stops automatic retries.',
             'Click <b>Check connection</b>. Play quiet music in another app on this endpoint in shared mode. Accept a temporary additional 12 dB attenuation, then confirm whether it became quieter. NOP shows <b>Connected</b> only after checking the files, binding and your confirmation.',
-            'Edit frequencies, gains and presets as usual. Changes sync automatically 650 ms after your last adjustment. The EQ switch controls the system curve; internal NOP EQ is disabled. Fixed <b>−15 dB</b> headroom remains even with EQ OFF.',
-            'To change endpoints, <b>Disconnect</b> first, select another endpoint and connect again. Lower Windows volume before disconnecting: the −15 dB headroom is removed. <b>Restore settings</b> removes only NOP’s block while preserving your later edits and the backup.',
+            'Edit frequencies, gains and presets as usual. Changes sync automatically 650 ms after your last adjustment. The EQ switch controls the system curve; internal NOP EQ is disabled. The preamp (slider above the equalizer, −30 to +30 dB, 0 by default) remains even with EQ OFF.',
+            'To change endpoints, <b>Disconnect</b> first, select another endpoint and connect again. Lower Windows volume before disconnecting: the preamp is removed. Disconnecting removes only NOP’s block while preserving your later edits and the backup.',
             'Manual fallback: click <b>Export equalizer</b>, save NOP_equalizer_export.txt, back up config.txt and add Include using an administrator Notepad. Restrict it with a Device GUID, select Stage and Channel, and restore the default Device/Stage/Channel before unrelated settings. Keep NOP in Entire device mode to prevent internal EQ duplicating APO. Manual exports do not sync. Before automatic connection remove your manual Include and rename the manual export.'])},
     'ru': r'''<h2>Что делает NOP</h2><p><b>Только NOP</b> сохраняет внутренний эквалайзер, его полосы и пресеты. <b>Всё устройство</b> использует Equalizer APO, установленный пользователем. NOP читает InstallPath/ConfigPath, активные выходы Windows и привязки FxProperties/COM без записи в реестр. Поддерживаются Configurator и новый Device Selector. Если назначение нельзя достоверно прочитать, нужна ручная проверка официальным инструментом.</p>
 <h3>Файлы и область действия</h3><p>config.txt — основной файл APO. Перед подключением создаётся точная копия NOP_backup_…_config.txt в том же каталоге. NOP добавляет помеченный блок в начало файла: Device с GUID одного выхода, Channel: all, Stage: post-mix (или pre-mix, если назначена только эта стадия), Include: NOP_equalizer_export.txt. Затем восстанавливает стандартные Device: all, Channel: all и Stage: post-mix capture перед неизменёнными исходными байтами. Это не даёт последней чужой команде Device или If отключить NOP и не меняет область чужих настроек. Экспорт содержит GraphicEQ с текущими частотами/усилениями; он интерполирует точки, поэтому звучание может отличаться от внутренних полосовых фильтров.</p>
 <h3>Права и запись</h3><p>Сначала используется обычный доступ. При запрете NOP отдельно спрашивает согласие на защищённые записи, затем Windows показывает UAC. Отдельный помощник принимает только фиксированные операции NOP в установленном ConfigPath по локальному каналу с одноразовым случайным секретом. Он не меняет ACL, не устанавливает APO, не редактирует реестр и не принимает произвольный текст конфигурации. До закрытия NOP один помощник обслуживает синхронизацию; после перезапуска защищённая запись может снова потребовать UAC. Проверка без записи не требует повышения прав. Атомарная замена временного файла сохраняет целостность; запись прекращается, если исходный файл успели изменить извне.</p>
-<h3>Громкость, двойная обработка</h3><p>Системный режим всегда выключает внутреннюю обработку NOP, включая Qt/FFmpeg/mpv. При действующей или повреждённой собственной Include возврат к локальному EQ требует успешного отключения. Усиления ограничены ±12 дБ, частоты 20–20000 Гц, числа NaN/Infinity отклоняются. Постоянный Preamp −15 дБ даёт запас 3 дБ при максимальной точке +12; он не снимается выключателем EQ. Это снижает риск скачка при обходе кривой. Перед подключением, отключением и возвратом тестового уровня уменьшайте громкость Windows. NOP не изменяет системную громкость и не может гарантировать отсутствие перегрузки после чужих положительных усилений, VST или драйверных эффектов. Проверьте пиковый уровень в Configuration Editor. Чужие фильтры сохраняются.</p>
+<h3>Громкость, двойная обработка</h3><p>Системный режим всегда выключает внутреннюю обработку NOP, включая Qt/FFmpeg/mpv. При действующей или повреждённой собственной Include возврат к локальному EQ требует успешного отключения. Усиления ограничены ±12 дБ, частоты 20–20000 Гц, числа NaN/Infinity отклоняются. Предусиление (Preamp) задаётся ползунком, по умолчанию 0 дБ: чтобы не было искажений, сумма предусиления и самого большого подъёма полос не должна быть выше 0 дБ (при подъёме +12 дБ нужно предусиление −12 дБ и ниже); он не снимается выключателем EQ. Это снижает риск скачка при обходе кривой. Перед подключением, отключением и возвратом тестового уровня уменьшайте громкость Windows. NOP не изменяет системную громкость и не может гарантировать отсутствие перегрузки после чужих положительных усилений, VST или драйверных эффектов. Проверьте пиковый уровень в Configuration Editor. Чужие фильтры сохраняются.</p>
 <h3>Состояния</h3><p>Не подключено — собственной рабочей записи нет. Требуется настройка — отсутствует установка/назначение/выход, отключены улучшения, нужен перезапуск или не подтверждён звук. Подключено — проверены блок, хеш экспорта, COM-привязка и пользователь подтвердил ослабление звука. Ошибка — конфликт, правка NOP извне, отказ записи или потеря помощника. Проверка каждые 20 секунд обнаруживает удаление Include и исчезновение устройства; после нового запуска тест звука требуется снова. Это не непрерывное измерение аудиосигнала: Windows не предоставляет здесь надёжного универсального API, доказывающего реальную обработку во всех драйверах. При смене драйвера, выхода или режима приложения проверьте звук повторно.</p>
-<h3>Восстановление и ручная настройка</h3><p>Отключить и Восстановить настройки удаляют только точный собственный блок, сохраняя более поздние изменения пользователя. Если сам блок изменён вручную, NOP остановится и попросит проверить его, а не удалит похожие чужие строки. Экспорт, состояние и резервные копии сохраняются для диагностики. Если config.txt вообще утрачен, восстановите нужную резервную копию вручную через администратора. Одновременное подключение второго экземпляра не создаёт вторую Include. Не редактируйте файлы одновременно в нескольких программах: проверка перед заменой уменьшает риск гонок, но общая транзакция с посторонними редакторами невозможна. После аварии повторите Проверить подключение и синхронизацию; не удаляйте чужие файлы.</p>
+<h3>Восстановление и ручная настройка</h3><p>Отключить удаляет только точный собственный блок, сохраняя более поздние изменения пользователя. Если сам блок изменён вручную, NOP остановится и попросит проверить его, а не удалит похожие чужие строки. Экспорт, состояние и резервные копии сохраняются для диагностики. Если config.txt вообще утрачен, восстановите нужную резервную копию вручную через администратора. Одновременное подключение второго экземпляра не создаёт вторую Include. Не редактируйте файлы одновременно в нескольких программах: проверка перед заменой уменьшает риск гонок, но общая транзакция с посторонними редакторами невозможна. После аварии повторите Проверить подключение и синхронизацию; не удаляйте чужие файлы.</p>
 <h3>Если эффект не слышен</h3><ul><li>Win+R → mmsys.cpl → Воспроизведение: другой плеер должен использовать именно выбранный выход. Bluetooth может создавать несколько выходов.</li><li>В свойствах выхода проверьте, что улучшения звука включены. Изменяйте их вручную, записав исходное значение.</li><li>ASIO, WASAPI exclusive, RAW/аппаратные пути могут обходить APO: проверьте общий режим и перезапустите проигрывающее приложение.</li><li>Configurator / Device Selector должен показывать установленный APO. После назначения выполните его тест и перезапустите Windows, если нужно.</li><li>Проверьте Configuration Editor и журнал C:\Windows\ServiceProfiles\LocalService\AppData\Local\Temp\EqualizerAPO.log, если он создан.</li></ul><p>Официальная справка: <a href="https://sourceforge.net/p/equalizerapo/wiki/Documentation/">установка и диагностика</a>, <a href="https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/">Include, Device, Stage и GraphicEQ</a>.</p>''',
     'en': r'''<h2>What NOP does</h2><p><b>NOP only</b> keeps the internal EQ, bands and presets. <b>Entire device</b> uses user-installed Equalizer APO. NOP reads InstallPath/ConfigPath, active playback endpoints and FxProperties/COM registrations without registry writes. Both Configurator and Device Selector are supported. An unreadable or uncertain binding requires the official tool.</p>
 <h3>Files and scope</h3><p>config.txt is APO’s main file. Before connecting NOP creates an exact NOP_backup_…_config.txt in the same directory. It prefixes a marked block: Device with one endpoint GUID, Channel: all, Stage: post-mix (or pre-mix when only that stage is assigned), Include: NOP_equalizer_export.txt. It restores the default Device: all, Channel: all and Stage: post-mix capture before the original unchanged bytes. Existing Device/If commands cannot accidentally exclude NOP; unrelated scopes are preserved. The export contains GraphicEQ frequency/gain points; interpolation differs from the internal peaking filters.</p>
 <h3>Permissions and writes</h3><p>NOP tries normal access first. A protected write requires separate consent followed by Windows UAC. A helper accepts only fixed NOP operations in the installed ConfigPath over a local channel authenticated with a random session secret. It changes no ACLs or registry, installs nothing and accepts no arbitrary configuration text. One helper handles synchronization until NOP closes; a new session may need UAC again. Read-only checks need no elevation. Atomic same-directory replacement protects file integrity and refuses to overwrite bytes changed since the initial read.</p>
-<h3>Level and duplicate processing</h3><p>System mode disables NOP’s internal Qt/FFmpeg/mpv EQ. An active or damaged owned Include blocks local EQ until successful disconnection. Gains are limited to ±12 dB, frequencies to 20–20000 Hz; NaN/Infinity are rejected. Fixed −15 dB preamp gives 3 dB headroom at a +12 dB point and stays with EQ OFF, reducing bypass level jumps. Lower Windows volume before connection, disconnection and restoring the test level. NOP does not change system volume and cannot guarantee clipping protection after other positive preamps, VSTs or driver effects. Check peak gain in Configuration Editor. Existing filters remain active.</p>
+<h3>Level and duplicate processing</h3><p>System mode disables NOP’s internal Qt/FFmpeg/mpv EQ. An active or damaged owned Include blocks local EQ until successful disconnection. Gains are limited to ±12 dB, frequencies to 20–20000 Hz; NaN/Infinity are rejected. The preamp is set with the slider, 0 dB by default: to avoid distortion the preamp plus the largest band boost should not exceed 0 dB (−12 dB or lower for a +12 dB point) and stays with EQ OFF, reducing bypass level jumps. Lower Windows volume before connection, disconnection and restoring the test level. NOP does not change system volume and cannot guarantee clipping protection after other positive preamps, VSTs or driver effects. Check peak gain in Configuration Editor. Existing filters remain active.</p>
 <h3>Status</h3><p>Not connected: no owned working entry. Setup required: missing installation/binding/output, disabled enhancements, restart needed or sound unconfirmed. Connected: block, export hash and COM binding were checked and the user confirmed the attenuation test. Error: conflict, external NOP edit, write failure or lost helper. A 20-second check detects missing Includes or endpoints; each new NOP session needs a fresh sound test. This is not continuous audio measurement: there is no universal reliable API here proving runtime DSP in every driver. Repeat the sound test after changing driver, output or application audio mode.</p>
-<h3>Recovery and manual configuration</h3><p>Disconnect and Restore settings remove only the exact owned block, preserving later edits. If the block itself was edited, NOP stops instead of guessing which similar lines to remove. Export, state and backups remain for diagnosis. If config.txt is lost entirely, restore your chosen backup manually with administrator rights. Reconnecting does not create another Include. Avoid simultaneous editing: a compare-before-replace check reduces races, but cannot form a transaction with unrelated editors. After a crash repeat Check connection and synchronization; preserve unrelated files.</p>
+<h3>Recovery and manual configuration</h3><p>Disconnect removes only the exact owned block, preserving later edits. If the block itself was edited, NOP stops instead of guessing which similar lines to remove. Export, state and backups remain for diagnosis. If config.txt is lost entirely, restore your chosen backup manually with administrator rights. Reconnecting does not create another Include. Avoid simultaneous editing: a compare-before-replace check reduces races, but cannot form a transaction with unrelated editors. After a crash repeat Check connection and synchronization; preserve unrelated files.</p>
 <h3>If no effect is audible</h3><ul><li>Win+R → mmsys.cpl → Playback: the other app must use the selected endpoint. Bluetooth may expose several outputs.</li><li>Check that audio enhancements are enabled. Change this manually and record the original value.</li><li>ASIO, WASAPI exclusive, RAW or hardware paths can bypass APO. Select shared mode and restart the app.</li><li>Configurator / Device Selector must show APO installed. Run its test and restart Windows when necessary.</li><li>Check Configuration Editor and C:\Windows\ServiceProfiles\LocalService\AppData\Local\Temp\EqualizerAPO.log, if created.</li></ul><p>Official references: <a href="https://sourceforge.net/p/equalizerapo/wiki/Documentation/">installation/troubleshooting</a>, <a href="https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/">Include, Device, Stage and GraphicEQ</a>.</p>'''
 }
 
@@ -14110,7 +14524,7 @@ for _lang, _text in {
     INFORMATION_GUIDES["system_eq"][_lang] += _text
 
 EN_TEXT.update({"Только NOP": "NOP only", "Всё устройство": "Entire device", "Подключение APO": "APO connection", "Подключить": "Connect",
-    "Проверить подключение": "Check connection", "Отключить": "Disconnect", "Восстановить настройки": "Restore settings"})
+    "Проверить подключение": "Check connection", "Отключить": "Disconnect"})
 
 
 for _language in ('ru', 'en'):
@@ -14124,7 +14538,7 @@ EN_TEXT.update({'Пошагово':'Step by step', 'Подробно':'Details',
     'Переименовать файл':'Rename file', 'Новое имя:':'New name:', 'Заменить файл?':'Replace file?',
     'Удалить файл?':'Delete file?'})
 
-NOP_HELP['ru']['main'] = '<h2>NOP — NikOmniPlayer 1.3</h2><p>Аудио и видео, загрузки, таблица треков, эквалайзер, цветокоррекция, конвертация и перекодирование.</p>' + guide_steps('Начать работу', [
+NOP_HELP['ru']['main'] = '<h2>NOP — NikOmniPlayer 1.4</h2><p>Аудио и видео, загрузки, таблица треков, эквалайзер, цветокоррекция, конвертация и перекодирование.</p>' + guide_steps('Начать работу', [
     'Откройте <b>«Список треков» (Ctrl+T)</b>. Внизу панели, у блока <b>«Воспроизведение также из»</b>, находится кнопка <b>+</b> с подсказкой «Добавить другую папку с треками».',
     'Нажмите <b>+</b>. Во встроенном проводнике откройте папку с медиафайлами; для быстрого поиска нажмите Ctrl+F и введите часть имени папки. Выберите папку кнопкой <b>«Выбрать папку»</b>.',
     'Отметьте добавленную папку в <b>«Воспроизведение также из»</b>. В таблице выше дважды нажмите файл или выделите его и нажмите <b>Enter</b>. Нажатие на «Имя», «Дата», «Размер», «Тип» меняет сортировку.',
@@ -14133,10 +14547,10 @@ NOP_HELP['ru']['main'] = '<h2>NOP — NikOmniPlayer 1.3</h2><p>Аудио и в�
     'В <b>«Загрузках» (Ctrl+Shift+D)</b> видны название, скачанный/общий объём, текущий статус и прогресс. Дождитесь <b>«Готово»</b>: после 100% передачи ещё возможна обработка. Откройте результат через список треков; папка загрузки не включается в медиатеку автоматически.',
     'Если трек не появился, проверьте отметку папки и очистите поле <b>«Поиск трека…»</b>. При проблемах воспроизведения откройте <b>контекстное меню файла → «Свойства»</b>. При ошибке загрузки прочитайте карточку и соответствующую инструкцию в настройках загрузки; сведения о движках и ограничениях — во вкладке «Подробно».']) + guide_steps('Эквалайзер в плеере и других приложениях', [
     'Откройте <b>«Эквалайзер» (Ctrl+E)</b>. Для изменения звука только внутри плеера оставьте <b>«Только NOP»</b>, включите EQ и выберите пресет или настройте полосы. Свои пресеты можно сохранять, частоты — добавлять и удалять.',
-    'Для браузера, другого плеера и остальных приложений Windows выберите <b>«Всё устройство»</b>. Нужен самостоятельно установленный <b>Equalizer APO</b>. Откройте <b>«Подключение APO»</b> или значок «i»: над двумя вкладками инструкции находятся выбор выхода и кнопки подключения.',
+    'Для браузера, другого плеера и остальных приложений Windows выберите <b>«Всё устройство»</b>. Нужен самостоятельно установленный <b>Equalizer APO</b>. Откройте <b>«Подключение APO»</b>: над двумя вкладками инструкции находятся выбор выхода и кнопки подключения.',
     'Укажите нужные динамики или наушники, выполните настройку в <b>Configurator / Device Selector</b> по инструкции и нажмите <b>«Подключить»</b>. Если требуется, разрешите отдельный запрос UAC. До изменения подключения уменьшите громкость. NOP создаёт резервную копию и после подключения предлагает проверку звука из другого приложения.',
     'Другие программы должны выводить звук на выбранное устройство через APO; воспроизведение трека в NOP для этого не нужно. Изменения полос и пресетов синхронизируются при действующем подключении. Внутренний EQ NOP при этом выключен. Для возврата выберите <b>«Только NOP»</b> и подтвердите отключение подключения NOP. Ограничения и ручной экспорт описаны во вкладке «Подробно» и в инструкции EQ.']) + '<h3>Видео и быстрые действия</h3><p>Space — пауза/продолжение; двойной щелчок по видео — отдельный полноэкранный режим; нажатие колёсика по видео — компактное окно «Только видео» 256×144/обратно. F11 переключает раскладку «Весь экран», а Esc возвращает из активного видеорежима; в обычном режиме Esc закрывает NOP. Правый щелчок по видео открывает меню с переходом по трекам, сворачиванием и закрытием.</p><h3>Другие инструменты</h3><p>Профили «Слушать», «Скачивать», «Всё» меняют набор панелей; повторное нажатие возвращает прежнюю раскладку. Ctrl+Shift+C — цветокоррекция, Ctrl+Shift+V — конвертация, Ctrl+Shift+T — перекодирование. В конвертации и перекодировании видны три файла, в списке аудиодорожек перекодирования — две целые карточки; остальные доступны прокруткой. Папка результата выбирается кнопкой со значком папки.</p><h3>Чтение справки и оформление</h3><p>Кнопки «−» и «+» внизу справки меняют масштаб от 75% до 300%; нажатие на процент возвращает 100%. Работают Ctrl+колёсико и Ctrl++/Ctrl+−, когда фокус находится в справке; Ctrl+0 сбрасывает масштаб. Текст переносится по ширине и доступен для выделения и копирования. Темы: Classic, Cosmic, Lavender, Jet Black / Orchid, Wine Ash / Turquoise; язык и тема сохраняются автоматически.</p>'
-NOP_HELP['en']['main'] = '<h2>NOP — NikOmniPlayer 1.3</h2><p>Audio and video, downloads, a track table, equalizer, color grading, conversion and transcoding.</p>' + guide_steps('Get started', [
+NOP_HELP['en']['main'] = '<h2>NOP — NikOmniPlayer 1.4</h2><p>Audio and video, downloads, a track table, equalizer, color grading, conversion and transcoding.</p>' + guide_steps('Get started', [
     'Open <b>Track list (Ctrl+T)</b>. At the bottom, beside <b>Also play from</b>, find the <b>+</b> button (tooltip: Add another folder with tracks).',
     'Click <b>+</b>. In the built-in picker navigate to your media folder; use Ctrl+F and part of its name to find a folder quickly. Confirm with <b>Choose a folder</b>.',
     'Check the added folder under <b>Also play from</b>. Double-click a file in the table, or select it and press <b>Enter</b>. Click Name, Date, Size or Type to sort.',
@@ -14145,7 +14559,7 @@ NOP_HELP['en']['main'] = '<h2>NOP — NikOmniPlayer 1.3</h2><p>Audio and video, 
     'In <b>Downloads (Ctrl+Shift+D)</b> read the title, downloaded/total size, current status and progress. Wait for <b>Done</b>: processing can continue after 100% transfer. Open the result through the track list; download folders are not added to your library automatically.',
     'If files are missing, check the source folder and clear <b>Search tracks…</b>. For playback problems open <b>file context menu → Properties</b>. For download errors read the card and corresponding guide in Download settings; engines and limitations are explained in Details.']) + guide_steps('Equalizer inside and outside the player', [
     'Open <b>Equalizer (Ctrl+E)</b>. To change sound only inside the player, leave <b>NOP only</b> selected, enable EQ and choose a preset or adjust the bands. Save your own presets and add/remove frequencies as needed.',
-    'For browsers, other players and other Windows applications, select <b>Entire device</b>. Install <b>Equalizer APO</b> yourself first. Open <b>APO connection</b> or the “i” icon: output selection and connection controls sit above the guide’s two tabs.',
+    'For browsers, other players and other Windows applications, select <b>Entire device</b>. Install <b>Equalizer APO</b> yourself first. Open <b>APO connection</b>: output selection and connection controls sit above the guide’s two tabs.',
     'Select your speakers or headphones, complete <b>Configurator / Device Selector</b> setup as described in the guide and click <b>Connect</b>. Approve the separate UAC prompt if needed. Lower the volume before connection changes. NOP creates a backup and offers a sound test using another application after connecting.',
     'Other applications must play through APO on that selected output; NOP does not need to play a track. Bands and presets synchronize while the connection is active. NOP’s internal EQ is disabled in this mode. To return, select <b>NOP only</b> and confirm removal of NOP’s connection. Details and the EQ guide explain limitations and manual export.']) + '<h3>Video and quick actions</h3><p>Space pauses/resumes; double-click video for a separate fullscreen window; click the mouse wheel on video for compact 256×144 Video only mode/back. F11 toggles the Full screen layout. Esc leaves an active video mode; in normal mode it closes NOP. Right-click video for track switching, Minimize and Close.</p><h3>Other tools</h3><p>Listen, Download and All profiles change the panels; press the same profile again to restore the previous layout. Ctrl+Shift+C opens color correction, Ctrl+Shift+V conversion, Ctrl+Shift+T transcoding. Converter and Transcoding show three files; the transcoder’s audio list shows two complete cards. Scroll to the remaining entries. Choose the output folder with its folder icon button.</p><h3>Reading help and appearance</h3><p>The “−” and “+” controls below help change text zoom from 75% to 300%; click the percentage to return to 100%. Ctrl+mouse wheel and Ctrl++/Ctrl+− work with focus inside help; Ctrl+0 resets zoom. Text wraps to the available width and can be selected and copied. Themes: Classic, Cosmic, Lavender, Jet Black / Orchid, Wine Ash / Turquoise. Language and theme save automatically.</p>'
 NOP_HELP['ru']['panels'] += '<h3>Встроенный проводник</h3><p>В кнопках выбора папки/файла открывается окно NOP. Ctrl+F переводит фокус в «Поиск в папке». Введите часть имени или расширение (.mp3); поиск не учитывает регистр и действует только в текущей папке. Крестик в поле или Esc очищает запрос. Название найденной папки открывается двойным щелчком; при переходе запрос сбрасывается. Столбцы сортируются нажатием на заголовок. Главное окно остаётся доступным. Alt+Space открывает меню дополнительного окна: «Переместить»/«Размер», стрелки — изменение, Enter — применить, Esc — отменить. Escape в пустом поиске закрывает проводник.</p>'
@@ -14454,8 +14868,58 @@ ZONE_HEADER_MIX = .42  # how strongly the header takes the accent colour (0..1)
 ZONE_BODY_MIX = .07    # how much lighter than the theme background the body is (0..1)
 
 
+ZONE_BORDER_WIDTH = 1.6  # px of the accent frame around confirmation / input windows
+ZONE_BUTTON_MIX = .58    # accept button: accent blended into the window colour (higher = brighter)
+
+
 def zone_colors():
     return (_mixc(_THEME["bg"], ACCENT, ZONE_HEADER_MIX), _mixc(_THEME["bg"], _THEME["fg"], ZONE_BODY_MIX))
+
+
+def zone_button_style():
+    """Buttons of confirmation / input windows: OK / Yes in a muted accent, the rest neutral with an accent edge."""
+    bg = _THEME["bg"]
+    fg = _THEME["fg"]
+    soft = _mixc(bg, ACCENT, ZONE_BUTTON_MIX)
+    hover = _mixc(bg, ACCENT, min(1.0, ZONE_BUTTON_MIX + .16))
+    press = _mixc(bg, ACCENT, max(0.0, ZONE_BUTTON_MIX - .12))
+    neutral = _mixc(bg, "#000000", .18)
+    neutral_hover = _mixc(bg, ACCENT, .20)
+    edge = _mixc(bg, ACCENT, .45)
+    return (
+        "QDialogButtonBox { background:transparent; border:0; }"
+        f"QDialogButtonBox QPushButton {{ background:{neutral}; color:{fg}; border:1px solid {edge}; "
+        "border-radius:7px; padding:5px 16px; min-width:64px; }"
+        f"QDialogButtonBox QPushButton:hover {{ background:{neutral_hover}; border-color:{ACCENT}; }}"
+        f"QDialogButtonBox QPushButton[zoneAccept=\"true\"] {{ background:{soft}; color:{fg}; "
+        f"border:1px solid {ACCENT}; font-weight:600; }}"
+        f"QDialogButtonBox QPushButton[zoneAccept=\"true\"]:hover {{ background:{hover}; }}"
+        f"QDialogButtonBox QPushButton[zoneAccept=\"true\"]:pressed {{ background:{press}; }}"
+        f"QDialogButtonBox QPushButton:disabled {{ background:{_mixc(bg, '#000000', .1)}; "
+        f"color:{_mixc(bg, fg, .4)}; border:1px solid {_mixc(bg, ACCENT, .2)}; }}"
+    )
+
+
+def accent_button_style():
+    """The same muted-accent look for a single standalone button (e.g. «Закрыть» in the APO window)."""
+    bg = _THEME["bg"]
+    fg = _THEME["fg"]
+    return (f"QPushButton {{ background:{_mixc(bg, ACCENT, ZONE_BUTTON_MIX)}; color:{fg}; "
+            f"border:1px solid {ACCENT}; border-radius:7px; padding:5px 16px; min-width:64px; font-weight:600; }}"
+            f"QPushButton:hover {{ background:{_mixc(bg, ACCENT, min(1.0, ZONE_BUTTON_MIX + .16))}; }}"
+            f"QPushButton:pressed {{ background:{_mixc(bg, ACCENT, max(0.0, ZONE_BUTTON_MIX - .12))}; }}")
+
+
+def style_zone_buttons(box):
+    """Marks the accepting button (OK / Yes) and applies the shared look to a QDialogButtonBox."""
+    if box is None:
+        return
+    for standard in (QDialogButtonBox.StandardButton.Ok, QDialogButtonBox.StandardButton.Yes,
+                     QDialogButtonBox.StandardButton.Open, QDialogButtonBox.StandardButton.Save):
+        button = box.button(standard)
+        if button is not None:
+            button.setProperty("zoneAccept", True)
+    box.setStyleSheet(zone_button_style())
 
 
 def paint_zone_background(widget, header_bottom):
@@ -14471,11 +14935,17 @@ def paint_zone_background(widget, header_bottom):
     if fade == 0:
         painter.fillRect(QRect(0, 0, widget.width(), header_bottom), QColor(header))
         painter.fillRect(QRect(0, header_bottom, widget.width(), height - header_bottom), QColor(body))
-        return
-    gradient = QLinearGradient(0, 0, 0, height)
-    for color, y in ((header, 0), (header, header_bottom - fade), (body, header_bottom + fade), (body, height)):
-        gradient.setColorAt(min(1.0, max(0.0, y / height)), QColor(color))
-    painter.fillRect(widget.rect(), QBrush(gradient))
+    else:
+        gradient = QLinearGradient(0, 0, 0, height)
+        for color, y in ((header, 0), (header, header_bottom - fade), (body, header_bottom + fade), (body, height)):
+            gradient.setColorAt(min(1.0, max(0.0, y / height)), QColor(color))
+        painter.fillRect(widget.rect(), QBrush(gradient))
+    # accent frame in the theme colour, drawn last so it stays on top of both zones
+    painter.setClipping(False)
+    half = ZONE_BORDER_WIDTH / 2.0
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor(ACCENT), ZONE_BORDER_WIDTH))
+    painter.drawRoundedRect(QRectF(widget.rect()).adjusted(half, half, -half, -half), 10 - half, 10 - half)
 
 
 class NopInputDialog(QDialog):
@@ -14594,7 +15064,7 @@ class NopInputDialog(QDialog):
                                  f"font-weight:600; font-size:{label_pt:.1f}pt; }}")
         self._icon_label.setStyleSheet("background:transparent; border:0;")
         self._icon_label.setPixmap(make_icon(self._icon_name, ACCENT).pixmap(QSize(36, 36)))
-        self.buttons.setStyleSheet("QDialogButtonBox { background:transparent; border:0; }")
+        style_zone_buttons(self.buttons)
         self.update()
 
     def paintEvent(self, event):
@@ -15393,6 +15863,7 @@ QPushButton#fileDialogClose:hover { background:%HOVER%; color:%ACCENT%; }
             palette.setColor(role, QColor(color))
         self.setPalette(palette)
         self.title_bar.setStyleSheet(window_title_style())
+        style_zone_buttons(self.findChild(QDialogButtonBox))
         if hasattr(self, "_files"):
             self._files.icons.update_theme()
             self.setIconProvider(self._files.icons)
@@ -15463,9 +15934,10 @@ QPushButton#fileDialogClose:hover { background:%HOVER%; color:%ACCENT%; }
         super().paintEvent(event)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(_mixc(_THEME["bg"], ICON_COLOR, .3)), 1))
+        half = ZONE_BORDER_WIDTH / 2.0
+        painter.setPen(QPen(QColor(ACCENT), ZONE_BORDER_WIDTH))
         painter.setBrush(QColor(_THEME["bg"]))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(half, half, -half, -half), 12 - half, 12 - half)
 
     def eventFilter(self, obj, event):
         if obj is getattr(self, "search_edit", None) and event.type() == QEvent.Type.KeyPress:
@@ -15887,6 +16359,7 @@ class InformationDialog(QDialog):
         self.message_title, self.message_body, self.message_details = title, body, details
         self._compact_message = None
         self._framed_message = False
+        self._accent_frame = False
         self._confirm_body = None
         self._confirm_icon = None
         self.confirmation_label = None
@@ -15963,7 +16436,7 @@ class InformationDialog(QDialog):
         self.update_theme()
         self.fit_content(initial=True)
 
-    def use_compact_confirmation(self, russian_text, english_text, large=False, framed=False):
+    def use_compact_confirmation(self, russian_text, english_text, large=False, framed=False, small=False):
         """Single wrapped message instead of the two help pages and their controls."""
         self._compact_message = (russian_text, english_text)
         # A destructive-action confirmation has only the answer buttons below.
@@ -15995,8 +16468,8 @@ class InformationDialog(QDialog):
             if framed:  # three-zone confirmation: header / body with NOP icon / button footer
                 self._framed_message = True
                 font = label.font()
-                font.setPointSizeF(max(font.pointSizeF(), 9.0) + 2.0)
-                font.setWeight(QFont.Weight.DemiBold)
+                font.setPointSizeF(max(font.pointSizeF(), 9.0) + (0.0 if small else 2.0))
+                font.setWeight(QFont.Weight.Normal if small else QFont.Weight.DemiBold)
                 label.setFont(font)
                 label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
@@ -16028,6 +16501,18 @@ class InformationDialog(QDialog):
                 self._apply_framed_style()
         self.update_language()
 
+    def use_accent_frame(self):
+        """Theme-coloured frame around the whole window and «Закрыть» in the muted-accent button look."""
+        self._accent_frame = True
+        self._apply_accent_frame()
+
+    def _apply_accent_frame(self):
+        if not getattr(self, "_accent_frame", False):
+            return
+        panel = self.layout().itemAt(0).widget()
+        panel.setStyleSheet(f"QFrame#panel {{ border:{ZONE_BORDER_WIDTH}px solid {ACCENT}; border-radius:12px; }}")
+        self.close_button.setStyleSheet(accent_button_style())
+
     def _apply_framed_style(self):
         """Three flat zones without frames: coloured header, body with a NOP icon, darker button footer."""
         if not self._framed_message or self.confirmation_label is None:
@@ -16041,10 +16526,20 @@ class InformationDialog(QDialog):
         self.title.setStyleSheet(f"QLabel {{ background:transparent; border:0; color:{fg}; "
                                  f"font-weight:700; font-size:{title_pt:.1f}pt; }}")
         self._confirm_body.setStyleSheet("QFrame#confirmBody { background:transparent; border:0; }")
-        self.confirmation_label.setStyleSheet(f"QLabel {{ background:transparent; border:0; color:{fg}; }}")
+        sel = QColor(ACCENT)
+        self.confirmation_label.setStyleSheet(
+            f"QLabel {{ background:transparent; border:0; color:{fg}; "
+            f"selection-background-color:rgba({sel.red()},{sel.green()},{sel.blue()},{COMBO_HIGHLIGHT_ALPHA}); "
+            f"selection-color:{fg}; }}")
+        palette = self.confirmation_label.palette()   # QLabel paints its selection with the palette: theme accent instead of system blue
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(sel.red(), sel.green(), sel.blue(), COMBO_HIGHLIGHT_ALPHA))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(fg))
+        self.confirmation_label.setPalette(palette)
         icon_label, icon_name = self._confirm_icon
         icon_label.setStyleSheet("background:transparent; border:0;")
         icon_label.setPixmap(make_icon(icon_name, ACCENT).pixmap(QSize(36, 36)))
+        for box in self.findChildren(QDialogButtonBox):
+            style_zone_buttons(box)
         self.update()
 
     def paintEvent(self, event):
@@ -16070,7 +16565,7 @@ class InformationDialog(QDialog):
         self.close_button.setText(ui_text("Закрыть", "Close"))
         if self._compact_message is not None:
             self.confirmation_label.setText(ui_text(*self._compact_message))
-        for name, label in (("eqExport", "Экспорт эквалайзера"), ("eqDisableLocal", "Выключить EQ NOP")):
+        for name, label in (("eqExport", "Экспорт эквалайзера"),):
             button = self.findChild(QPushButton, name)
             if button is not None: button.setText(T(label))
         for box in self.findChildren(QDialogButtonBox):
@@ -16100,6 +16595,7 @@ class InformationDialog(QDialog):
             "\nQTextBrowser#informationText { background:transparent; border:0; }")
         self.title_bar.setStyleSheet(window_title_style())
         self._apply_framed_style()
+        self._apply_accent_frame()
         for browser in self.browsers:
             browser.document().setDefaultStyleSheet(
                 f"body {{ color:{_THEME['fg']}; }} h1,h2,h3 {{ color:{ACCENT}; }} "
@@ -16154,7 +16650,7 @@ class InformationDialog(QDialog):
                 footer_row = self.footer.minimumSize().width()
                 needed = max(240, title_row, footer_row)
                 single_line = label.fontMetrics().horizontalAdvance(label.text()) + icon_w + gap + 2 * side + 6
-                width = min(cap_w, max(needed, min(single_line, min(cap_w, 540))))
+                width = min(cap_w, max(needed, min(single_line, min(cap_w, 600 if len(label.text()) > 260 else 540))))
                 label_w = width - 2 * side - icon_w - gap
                 label_height = max(label.fontMetrics().height(), label.heightForWidth(label_w)) + 2
                 body_height = max(icon_w, label_height) + 2 * 16
@@ -16398,6 +16894,75 @@ class WindowPlacement(QObject):
         return False
 
 
+class DragScrollBar(QScrollBar):
+    """Полоса прокрутки, которую можно тянуть зажатой левой кнопкой мыши.
+
+    Перетаскивание обрабатывается здесь целиком и событие всегда принимается:
+    нажатие на полосу никогда не доходит до Window.mousePressEvent, где левая
+    кнопка запускает системное перемещение окна без рамки.
+    """
+    def __init__(self, orientation, parent=None):
+        super().__init__(orientation, parent)
+        self._grab_offset = None
+        self.setMouseTracking(True)
+
+    def _geometry(self):
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        style = self.style()
+        groove = style.subControlRect(QStyle.ComplexControl.CC_ScrollBar, opt,
+                                      QStyle.SubControl.SC_ScrollBarGroove, self)
+        slider = style.subControlRect(QStyle.ComplexControl.CC_ScrollBar, opt,
+                                      QStyle.SubControl.SC_ScrollBarSlider, self)
+        return opt, groove, slider
+
+    def _axis(self, point):
+        return point.y() if self.orientation() == Qt.Orientation.Vertical else point.x()
+
+    def _span(self, rect):
+        return rect.height() if self.orientation() == Qt.Orientation.Vertical else rect.width()
+
+    def mousePressEvent(self, event):
+        event.accept()
+        if event.button() != Qt.MouseButton.LeftButton or self.maximum() <= self.minimum():
+            return
+        _opt, _groove, slider = self._geometry()
+        point = event.position().toPoint()
+        begin = self._axis(slider.topLeft())
+        # Ручка тонкая (поля стиля), поэтому хватаем её по всей ширине полосы.
+        if begin <= self._axis(point) < begin + self._span(slider):
+            self._grab_offset = self._axis(point) - begin
+            self.setSliderDown(True)
+        elif self._axis(point) < begin:
+            self.triggerAction(QAbstractSlider.SliderAction.SliderPageStepSub)
+        else:
+            self.triggerAction(QAbstractSlider.SliderAction.SliderPageStepAdd)
+
+    def mouseMoveEvent(self, event):
+        if self._grab_offset is None:
+            event.accept()
+            return
+        if not (event.buttons() & Qt.MouseButton.LeftButton):
+            self.mouseReleaseEvent(event)
+            return
+        opt, groove, slider = self._geometry()
+        room = self._span(groove) - self._span(slider)
+        if room > 0:
+            position = self._axis(event.position().toPoint()) - self._grab_offset - self._axis(groove.topLeft())
+            value = QStyle.sliderValueFromPosition(self.minimum(), self.maximum(), int(position), room, opt.upsideDown)
+            self.setValue(value)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if self._grab_offset is not None:
+            self._grab_offset = None
+            self.setSliderDown(False)
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event):
+        event.accept()
+
+
 class InterfaceScrollArea(QScrollArea):
     """Scroll the original layout as one widget, including its native video child.
 
@@ -16413,6 +16978,9 @@ class InterfaceScrollArea(QScrollArea):
         self.setWidgetResizable(False)
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        # Обе полосы тянутся мышью сами, не отдавая нажатие перемещению окна.
+        self.setVerticalScrollBar(DragScrollBar(Qt.Orientation.Vertical, self))
+        self.setHorizontalScrollBar(DragScrollBar(Qt.Orientation.Horizontal, self))
 
     def minimumSizeHint(self):
         # The canvas minimum belongs to the scroll range, not the outer window.
@@ -16841,7 +17409,7 @@ EN_TEXT.update({
     "Общий битрейт": "Total bitrate", "Авто": "Auto", "кбит/с": "kbit/s", "Мбит/с": "Mbit/s",
     "Разрешить перекодирование для общего битрейта": "Allow re-encoding for the total bitrate target",
     "Режим 1 — Только NOP": "Mode 1 — NOP only", "Всё устройство: инструкция": "Entire device: instructions",
-    "Экспорт эквалайзера": "Export equalizer", "Выключить EQ NOP": "Disable NOP EQ",
+    "Экспорт эквалайзера": "Export equalizer",
     "При заданном общем битрейте видеобитрейт рассчитывается с учётом всех выбранных аудиодорожек. Запас на контейнер — 2%; результат приблизительный.":
         "A total target calculates video bitrate from all selected audio tracks. Container reserve: 2%; results are approximate.",
 })
@@ -16863,12 +17431,12 @@ NOP_HELP["ru"]["panels"] += "<h3>Таблица треков</h3><p>Имя, да
 NOP_HELP["en"]["panels"] += "<h3>Track table</h3><p>Name, modification date, size and type. Click headers to sort and drag their boundaries to resize. Name search combines with sorting. Only the active header has an arrow. Date, size and type keep enough width for their values; name fills the remaining space. Drag rows for a manual order. Next/shuffle use visible rows; repeat-current is retained.</p>"
 NOP_HELP["ru"]["details"] += """<h3>Общий битрейт</h3><p>Авто сохраняет обычные настройки. Числовая цель — средний битрейт: для видео выделяется запас контейнера 2%, затем вычитаются выбранные аудиодорожки. Видеобитрейт и CRF уступают общей цели; битрейт аудио задаётся на дорожку. Точный итог зависит от кодека и содержимого. Обычные загрузки используют профили исходных потоков без целевого битрейта. Числовая цель задаётся отдельно в перекодировании. Несовместимые профили и неизвестный битрейт копируемого аудио отклоняются с пояснением.</p>
 <h3>Два режима эквалайзера</h3><p><b>«Только NOP»</b> обрабатывает аудио и видео самого плеера через текущий движок. <b>«Всё устройство»</b> использует отдельно установленный Equalizer APO в Windows для одного выбранного выхода: браузера, других плееров и других программ, использующих этот же звуковой тракт. Это не требует проигрывания файла в NOP. В обоих режимах используются те же полосы, частоты и пресеты, но внутренние фильтры NOP и GraphicEQ APO могут звучать по-разному. В системном режиме внутренний EQ отключён, чтобы не применять коррекцию дважды.</p>
-<h3>Подключение и проверка системного EQ</h3><p>В панели эквалайзера откройте «Подключение APO» или значок «i». Выбор выхода, состояние, «Подключить», «Проверить подключение», «Отключить», «Восстановить настройки», запуск Configurator / Device Selector и диагностика расположены в окне инструкции. NOP обнаруживает установленный APO, создаёт точную резервную копию config.txt и добавляет свой блок для выбранного устройства. Если Windows требует повышенных прав, появляется отдельное согласование UAC. NOP не устанавливает APO автоматически и не меняет маршрут вывода Windows.</p><p>После настройки проверьте звук другого приложения на выбранном выходе в общем режиме. NOP предлагает временное уменьшение уровня и восстанавливает обычные настройки после ответа. Одного наличия файлов или запуска Configurator недостаточно для подтверждения работы. ASIO, WASAPI exclusive, RAW и аппаратные пути могут обходить APO; назначение устройства и улучшения звука проверяются по инструкции.</p>
-<h3>Синхронизация, громкость и отключение EQ</h3><p>При действующем подключении изменения полос, пресетов и включения EQ автоматически передаются в собственный экспорт NOP. Усиление ограничено ±12 дБ, частоты — 20–20000 Гц. В APO сохраняется запас −15 дБ даже при выключенном EQ. Перед подключением и отключением уменьшайте громкость Windows: отключение снимает этот запас. NOP не регулирует системную громкость за пользователя.</p><p>Выбор «Только NOP» при действующем подключении сначала предлагает отключить системный блок NOP; локальная обработка возвращается после успешного отключения. «Отключить» и «Восстановить настройки» удаляют только собственный блок подключения, сохраняя чужие и последующие настройки; APO остаётся назначенным устройству, резервная копия остаётся. Для смены выхода сначала отключите прежнее подключение.</p><p>Обычное закрытие NOP не удаляет системное подключение: последний успешно записанный EQ продолжает работать через APO, а новые изменения из закрытого NOP не передаются. Чтобы убрать его действие, используйте «Отключить» перед закрытием. «Экспорт эквалайзера» сохраняет отдельный файл для ручного подключения и не включает автосинхронизацию. Полный порядок подключения, проверки и ручного экспорта находится в инструкции эквалайзера.</p>"""
+<h3>Подключение и проверка системного EQ</h3><p>В панели эквалайзера откройте «Подключение APO». Выбор выхода, состояние, «Подключить», «Проверить подключение», «Отключить», запуск Configurator / Device Selector и диагностика расположены в окне инструкции. NOP обнаруживает установленный APO, создаёт точную резервную копию config.txt и добавляет свой блок для выбранного устройства. Если Windows требует повышенных прав, появляется отдельное согласование UAC. NOP не устанавливает APO автоматически и не меняет маршрут вывода Windows.</p><p>После настройки проверьте звук другого приложения на выбранном выходе в общем режиме. NOP предлагает временное уменьшение уровня и восстанавливает обычные настройки после ответа. Одного наличия файлов или запуска Configurator недостаточно для подтверждения работы. ASIO, WASAPI exclusive, RAW и аппаратные пути могут обходить APO; назначение устройства и улучшения звука проверяются по инструкции.</p>
+<h3>Синхронизация, громкость и отключение EQ</h3><p>При действующем подключении изменения полос, пресетов и включения EQ автоматически передаются в собственный экспорт NOP. Усиление ограничено ±12 дБ, частоты — 20–20000 Гц. В APO сохраняется предусиление (ползунок над эквалайзером) даже при выключенном EQ. Перед подключением и отключением уменьшайте громкость Windows: отключение снимает предусиление. NOP не регулирует системную громкость за пользователя.</p><p>Выбор «Только NOP» при действующем подключении сначала предлагает отключить системный блок NOP; локальная обработка возвращается после успешного отключения. «Отключить» удаляет только собственный блок подключения, сохраняя чужие и последующие настройки; APO остаётся назначенным устройству, резервная копия остаётся. Для смены выхода сначала отключите прежнее подключение.</p><p>Обычное закрытие NOP не удаляет системное подключение: последний успешно записанный EQ продолжает работать через APO, а новые изменения из закрытого NOP не передаются. Чтобы убрать его действие, используйте «Отключить» перед закрытием. «Экспорт эквалайзера» сохраняет отдельный файл для ручного подключения и не включает автосинхронизацию. Полный порядок подключения, проверки и ручного экспорта находится в инструкции эквалайзера.</p>"""
 NOP_HELP["en"]["details"] += """<h3>Total bitrate</h3><p>Auto preserves normal settings. A numeric target is an average: video reserves 2% for the container, then subtracts selected audio tracks. The total target takes priority over video bitrate/CRF; audio bitrate is per track. Actual results depend on the codec and content. Ordinary downloads use source-stream profiles without a target bitrate. Set a numeric target separately in Transcoding. Incompatible profiles and unknown copied-audio bitrates are rejected with an explanation.</p>
 <h3>Two equalizer modes</h3><p><b>NOP only</b> processes this player’s audio and video through its current engine. <b>Entire device</b> uses separately installed Equalizer APO on Windows for one selected output: browsers, other players and other applications using that audio path. NOP does not need to play a file. Both modes use the same bands, frequencies and presets, although internal filters and APO GraphicEQ can sound different. System mode disables the internal EQ to avoid applying correction twice.</p>
-<h3>System EQ connection and verification</h3><p>In the equalizer panel, open APO connection or the “i” icon. The guide window contains output selection, status, Connect, Check connection, Disconnect, Restore settings, Configurator / Device Selector launch and diagnostics. NOP detects the installed APO, backs up config.txt exactly and adds its own block for the selected endpoint. Windows may require separate UAC consent. NOP does not install APO automatically or change Windows output routing.</p><p>After setup, test sound from another application on the selected output in shared mode. NOP offers temporary attenuation and restores normal settings after the answer. Configuration files or a successfully launched Configurator alone do not confirm audio processing. ASIO, WASAPI exclusive, RAW and hardware paths may bypass APO; consult the guide to check endpoint assignment and audio enhancements.</p>
-<h3>EQ synchronization, volume and disconnection</h3><p>With an active connection, band, preset and EQ enable changes automatically synchronize to NOP’s own export. Gains are limited to ±12 dB and frequencies to 20–20000 Hz. APO retains −15 dB headroom even with EQ disabled. Lower Windows volume before connecting or disconnecting: disconnection removes that headroom. NOP does not change system volume for you.</p><p>Selecting NOP only while connected first offers to disconnect NOP’s system block; local processing returns after successful disconnection. Disconnect and Restore settings remove only NOP’s connection block, preserving unrelated settings and later edits. APO remains assigned to the endpoint and the backup is kept. Disconnect the previous endpoint before choosing another output.</p><p>Closing NOP normally does not remove its system connection: the last successfully written EQ continues through APO, while a closed NOP sends no further changes. Use Disconnect before closing to remove its effect. Export equalizer saves a separate file for manual connection without automatic synchronization. The equalizer guide contains the full connection, sound-test and manual-export procedure.</p>"""
+<h3>System EQ connection and verification</h3><p>In the equalizer panel, open APO connection. The guide window contains output selection, status, Connect, Check connection, Disconnect, Configurator / Device Selector launch and diagnostics. NOP detects the installed APO, backs up config.txt exactly and adds its own block for the selected endpoint. Windows may require separate UAC consent. NOP does not install APO automatically or change Windows output routing.</p><p>After setup, test sound from another application on the selected output in shared mode. NOP offers temporary attenuation and restores normal settings after the answer. Configuration files or a successfully launched Configurator alone do not confirm audio processing. ASIO, WASAPI exclusive, RAW and hardware paths may bypass APO; consult the guide to check endpoint assignment and audio enhancements.</p>
+<h3>EQ synchronization, volume and disconnection</h3><p>With an active connection, band, preset and EQ enable changes automatically synchronize to NOP’s own export. Gains are limited to ±12 dB and frequencies to 20–20000 Hz. APO retains the preamp (slider above the equalizer) even with EQ disabled. Lower Windows volume before connecting or disconnecting: disconnection removes that preamp. NOP does not change system volume for you.</p><p>Selecting NOP only while connected first offers to disconnect NOP’s system block; local processing returns after successful disconnection. Disconnect removes only NOP’s connection block, preserving unrelated settings and later edits. APO remains assigned to the endpoint and the backup is kept. Disconnect the previous endpoint before choosing another output.</p><p>Closing NOP normally does not remove its system connection: the last successfully written EQ continues through APO, while a closed NOP sends no further changes. Use Disconnect before closing to remove its effect. Export equalizer saves a separate file for manual connection without automatic synchronization. The equalizer guide contains the full connection, sound-test and manual-export procedure.</p>"""
 
 NOP_HELP["ru"]["details"] += "<h3>Профили качества загрузки</h3><p>Минимальное выбирает нижнее доступное разрешение, Среднее — средний уровень списка (при чётном числе — верхний из двух центральных), Максимальное — верхнее. Учитываются FPS, кодек и исходный битрейт. Это выбор существующего потока, а не фиксированная цель для всех файлов. Звук выбирается отдельно по «Аудио»; только аудио и Spotify не используют видеопрофиль. «Разрешение видео» содержит Максимальное/Среднее/Минимальное и готовые значения от 144p до 4320p, а «Частота кадров» работает так же; получать список не нужно. При отсутствии точного уровня выбирается ближайшая короткая сторона кадра (при равенстве — меньшая), затем профиль выбирает FPS, кодек и битрейт внутри неё. Звук не зависит от разрешения. Для каналов/плейлистов предпочтение проверяется у каждого видео. Без известных размеров применяется профиль и пояснение. Данные разрешения, FPS, битрейта и приблизительного размера показаны в карточке после получения форматов. Если метаданных нет, показано «неизвестно».</p><p>Перед скачиванием проверяются выбранные ресурсы. При недоступности выбирается другой поток с пояснением. Раздельные дорожки объединяются без кодирования; смена контейнера также копирует потоки. Если выбранный контейнер не подходит кодекам, используется MKV с уведомлением. Нужный точный битрейт/кодек результата задавайте в «Перекодировании». Изменение частоты дискретизации и формата Spotify — отдельные явные аудионастройки, которые могут кодировать звук. Если лучший звук есть только внутри другого совмещённого файла, его дополнительная загрузка увеличивает трафик, но сохраняет качество звука.</p>"
 NOP_HELP["en"]["details"] += "<h3>Download quality profiles</h3><p>Minimum selects the lowest available resolution, Medium the middle tier (the upper central one for an even count), Maximum the highest. FPS, codec and source bitrate also matter. Profiles select existing streams and do not assign one target bitrate to every file. Audio uses its own quality preference; audio-only and Spotify ignore video profiles. “Video resolution” offers Maximum/Medium/Minimum plus fixed values from 144p to 4320p, and “Frame rate” works the same way; no list needs to be fetched. Missing tiers use the closest shorter frame side (lower on ties); the profile then selects FPS, codec and bitrate within it. Audio is independent. Channel/playlist items check the preference individually. Unknown dimensions use the profile with a notice. Cards show selected dimensions, FPS, rates and approximate size after format extraction. Missing metadata is shown as unknown.</p><p>Chosen resources are tested before downloading. Unavailable streams are replaced with a notice. Separate tracks are merged by copying; container changes also copy streams. Incompatible requested containers fall back to MKV with a notice. Set exact output bitrate/codecs in Transcoding. Sample-rate changes and Spotify output formats are separate explicit audio settings and can encode audio. If the best audio is only inside another combined file, fetching it increases traffic but preserves audio quality.</p>"
@@ -17105,7 +17673,7 @@ EN_TEXT.update({
     'WAV — без сжатия': 'WAV — uncompressed',
     'WebP — растровый экспорт': 'WebP — raster export',
     'glTF — отдельные ресурсы': 'glTF — separate resources',
-    'libmpv-2.dll не найден. Поместите полный runtime движка в папку mpv рядом с NOP_1_3.py.': 'libmpv-2.dll not found. Place the full engine runtime in the mpv folder next to NOP_1_3.py.',
+    'libmpv-2.dll не найден. Поместите полный runtime движка в папку mpv рядом с NOP_1_4.py.': 'libmpv-2.dll not found. Place the full engine runtime in the mpv folder next to NOP_1_4.py.',
     'mpv не смог открыть файл: ': 'mpv could not open the file: ',
     'mpv_create вернул пустой указатель': 'mpv_create returned a null pointer',
     'yt-dlp не вернул ссылку на публикацию': 'yt-dlp did not return a link to the post',
@@ -17377,7 +17945,6 @@ EN_TEXT.update({
     'Середина': 'Midpoint',
     'Сила выбранного пресета (двойной клик - 100)': 'Strength of the selected preset (double-click for 100)',
     'Синхронизация остановлена. Для повторного запроса доступа нажмите «Проверить подключение».': 'Synchronization stopped. Click “Check connection” to request access again.',
-    'Синхронизировано; запас −15 дБ.': 'Synchronized; headroom −15 dB.',
     'Системный EQ доступен только в Windows.': 'The system EQ is available on Windows only.',
     'Скачивание': 'Downloading',
     'Скачивание аудио…': 'Downloading audio…',
@@ -19341,6 +19908,9 @@ class Window(QWidget):
         self.cfg["theme"] = _THEME["name"]
         self.cfg["theme_light"] = False
         self.setStyleSheet(themed(STYLE.replace("%ARROW%", ensure_arrow_png())) + combo_popup_style())
+        _completer = getattr(self, "converter_format", None)
+        if _completer is not None and _completer.completer() is not None:
+            _completer.completer().popup().setStyleSheet(completer_popup_style())
         # Обводка блока «Настройки / О приложении» использует SPLINE,
         # вычисляемый из специального цвета текущей темы.
         if hasattr(self, "special_block"):
@@ -20216,11 +20786,6 @@ class Window(QWidget):
         self.btn_dl_pause.setCheckable(True)
         self.btn_dl_pause.setEnabled(False)
         self.btn_dl_pause.clicked.connect(self.toggle_download_pause)
-        self.btn_retry_failed = QPushButton("Повторить ошибки")
-        self.btn_retry_failed.setIcon(make_icon("convert"))
-        self.btn_retry_failed.setIconSize(QSize(14, 14))
-        self.btn_retry_failed.setEnabled(False)
-        self.btn_retry_failed.clicked.connect(self.retry_failed_downloads)
         self.download_table = DownloadTable(self)
         self.download_table.setItemDelegate(DownloadDelegate(self, self.download_table))
         self.download_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -20414,7 +20979,8 @@ class Window(QWidget):
             if pending is not None:
                 self._dl_checking = False
                 self.lbl_session.setText(ui_text("Не удалось проверить длительность видео: ", "Could not check the video duration: ") + self._resolution_message)
-                self.show_message("NOP", self.lbl_session.text())
+                _msg = self.lbl_session.text()
+                self.show_notice("NOP", _msg, _msg)  # 1.4: окно в трёхзонном стиле, как «Сохранить эквалайзер»
         else:
             self._dl_duration = format_number(result.get('duration'))
             self._dl_resolution_tiers = sorted({video_resolution(n) for n in result.get('resolutions', []) if video_resolution(n)})
@@ -20630,6 +21196,7 @@ class Window(QWidget):
         dialog = dialogs.get(key)
         if dialog is None:
             dialog = InformationDialog(self, key)
+            dialog.use_accent_frame()
             dialogs[key] = dialog
             def finished(_result=0):
                 if dialogs.get(key) is dialog:
@@ -20641,14 +21208,14 @@ class Window(QWidget):
         dialog.activateWindow()
         return dialog
 
-    def show_message(self, title, text, buttons=QMessageBox.StandardButton.Ok, default=QMessageBox.StandardButton.NoButton, *, on_finished=None, parent=None, compact_message=None, simple=False, framed_message=False):
+    def show_message(self, title, text, buttons=QMessageBox.StandardButton.Ok, default=QMessageBox.StandardButton.NoButton, *, on_finished=None, parent=None, compact_message=None, simple=False, framed_message=False, small_text=False):
         title, text = _dyn(title), _dyn(text)
         dialog = InformationDialog(self, title=title, body=text)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dialog.setProperty("message_literal", True)
         dialog.setProperty("message_plain", True)
         if compact_message is not None:
-            dialog.use_compact_confirmation(*compact_message, framed=framed_message)
+            dialog.use_compact_confirmation(*compact_message, framed=framed_message, small=small_text)
         elif simple:
             # Простое сообщение: без вкладок, «Скопировать всё», масштаба и кнопок окна - только крупный текст и «ОК».
             dialog.use_compact_confirmation(text, text, large=True)
@@ -20657,6 +21224,7 @@ class Window(QWidget):
         dialog.close_button.hide()
         button_box = QDialogButtonBox(QDialogButtonBox.StandardButton(int(buttons)))
         dialog.footer.insertWidget(2, button_box)
+        dialog._apply_framed_style()
         labels = {QDialogButtonBox.StandardButton.Ok: ("ОК", "OK"),
                   QDialogButtonBox.StandardButton.Yes: ("Да", "Yes"),
                   QDialogButtonBox.StandardButton.No: ("Нет", "No"),
@@ -20740,6 +21308,7 @@ class Window(QWidget):
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
         self.converter_format.setCompleter(completer)
+        completer.popup().setStyleSheet(completer_popup_style())
         self.converter_add_btn = QPushButton("Добавить")
         self.converter_remove_btn = QPushButton("Убрать")
         self.converter_clear_btn = QPushButton("Очистить")
@@ -20757,6 +21326,13 @@ class Window(QWidget):
         controls.addWidget(self.converter_add_btn)
         controls.addWidget(self.converter_remove_btn)
         controls.addWidget(self.converter_clear_btn)
+
+        # 1.4: видимая заметка о том, что нужно установить для недоступных форматов выбранной категории
+        self.converter_hint = QLabel("")
+        self.converter_hint.setObjectName("muted")
+        self.converter_hint.setWordWrap(True)
+        self.converter_hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.converter_hint.setVisible(False)
 
         out_row = QHBoxLayout()
         self.converter_folder_edit = QLineEdit(str(self.cfg.get("converter_folder") or self.cfg.get("folder") or DEFAULT_FOLDER))
@@ -20810,6 +21386,7 @@ class Window(QWidget):
         layout.setSpacing(3)
         layout.addLayout(title_row)
         layout.addLayout(controls)
+        layout.addWidget(self.converter_hint)
         layout.addLayout(out_row)
         layout.addWidget(self.converter_table)
         layout.addLayout(bottom)
@@ -21884,7 +22461,8 @@ class Window(QWidget):
         self._update_conversion_format_availability()
 
 
-    def _converter_selected_ext(self) -> str | None:
+    def _converter_selected_ext(self, normalize: bool = True) -> str | None:
+        """normalize=False: only resolve the extension, never rewrite the text the user is typing/erasing."""
         text = self.converter_format.currentText().strip()
         index = self.converter_format.currentIndex()
         if index >= 0 and text == self.converter_format.itemText(index):
@@ -21895,14 +22473,15 @@ class Window(QWidget):
         if len(matches) != 1:
             return None
         index = matches[0]
-        self.converter_format.setCurrentIndex(index)
+        if normalize:
+            self.converter_format.setCurrentIndex(index)
         return str(self.converter_format.itemData(index))
 
 
     def update_converter_target_column(self, *_args):
         if not hasattr(self, "converter_table"):
             return
-        ext = self._converter_selected_ext() or "?"
+        ext = self._converter_selected_ext(normalize=False) or "?"
         for row in range(self.converter_table.rowCount()):
             self.converter_table.setItem(row, 1, QTableWidgetItem("→ ." + ext))
 
@@ -21937,23 +22516,41 @@ class Window(QWidget):
         if not paths:
             return
         known = {str(p.resolve(strict=False)).casefold() for p in self.converter_jobs}
+        was_empty = not self.converter_jobs
+        added = []
         for raw in paths:
             path = Path(raw)
             key = str(path.resolve(strict=False)).casefold()
             if key in known:
                 continue
             known.add(key)
+            added.append(path)
             self.converter_jobs.append(path)
             row = self.converter_table.rowCount()
             self.converter_table.insertRow(row)
             self.converter_table.setItem(row, 0, QTableWidgetItem(path.name))
-            self.converter_table.setItem(row, 1, QTableWidgetItem("→ ." + str(self._converter_selected_ext() or "?")))
+            self.converter_table.setItem(row, 1, QTableWidgetItem("→ ." + str(self._converter_selected_ext(normalize=False) or "?")))
             self.converter_table.setItem(row, 2, QTableWidgetItem(ui_text("В очереди", "Queued")))
             self.converter_table.item(row, 0).setToolTip(str(path))
-        self.converter_status.setText(ui_text(f"В очереди: {len(self.converter_jobs)} файл(ов).", f"Queued: {len(self.converter_jobs)} file(s)."))
+        note = self._converter_pick_category(added, was_empty)
+        self.converter_status.setText(ui_text(f"В очереди: {len(self.converter_jobs)} файл(ов).", f"Queued: {len(self.converter_jobs)} file(s).") + (" " + note if note else ""))
         self.converter_progress.setRange(0, max(1, len(self.converter_jobs)))
         self.converter_progress.setValue(0)
         self.save_settings()
+
+    def _converter_pick_category(self, added, was_empty) -> str:
+        """1.4: выбирает категорию по формату первого добавленного файла. Возвращает пояснение для строки состояния."""
+        if not added:
+            return ""
+        current = choice_text(self.converter_category)
+        wanted = conversion_category_for_path(added[0], current)
+        if not wanted or wanted == current:
+            return ""
+        if not was_empty:  # в очереди уже есть файлы: формат у всех один, поэтому ничего не переключаем
+            return ui_text(f"Файл «{added[0].name}» относится к категории «{wanted}», а в очереди файлы для «{current}»: очистите список, чтобы сменить категорию.",
+                           f"“{added[0].name}” belongs to “{wanted}”, but the queue holds files for “{current}”: clear the list to change the category.")
+        self.converter_category.setCurrentIndex(CONVERSION_CATEGORIES.index(wanted))
+        return ui_text(f"Категория выбрана по формату файла: {wanted}.", f"Category chosen from the file format: {wanted}.")
 
 
     def converter_remove_selected(self):
@@ -21998,7 +22595,7 @@ class Window(QWidget):
             return
         reason = self._conversion_format_reason(choice_text(self.converter_category), ext)
         if reason:
-            self.show_message("NOP", reason)
+            self.show_notice("NOP", reason, reason)
             return
         folder_text = self.converter_folder_edit.text().strip()
         if not folder_text:
@@ -22117,7 +22714,6 @@ class Window(QWidget):
         self.btn_dl_cancel.clicked.connect(self.cancel_downloads)
         lay.addWidget(self.btn_dl_pause)
         lay.addWidget(self.btn_dl_cancel)
-        lay.addWidget(self.btn_retry_failed)
         self._download_activity_timer = QTimer(self)
         self._download_activity_timer.setInterval(1000)
         self._download_activity_timer.timeout.connect(self._refresh_download_activity)
@@ -22209,14 +22805,56 @@ class Window(QWidget):
         self.eq_scope_combo.addItem("Всё устройство", "system")
         self.eq_scope_combo.setCurrentIndex(self.eq_scope_combo.findData(self.eq_scope))
         self.eq_scope_combo.currentIndexChanged.connect(self._apo_scope_changed)
-        self.eq_system_help = self.instruction_button("Инструкция по эквалайзеру")
-        self.eq_system_help.clicked.connect(self.show_system_equalizer_help)
         self.eq_apo_manage = QPushButton("Подключение APO")
         self.eq_apo_manage.clicked.connect(self.show_system_equalizer_help)
         scope.addWidget(self.eq_scope_combo, 1)
         scope.addWidget(self.eq_apo_manage)
-        scope.addWidget(self.eq_system_help)
         lay.addLayout(scope)
+        # 1.4: предусиление для режима «Всё устройство», как в Peace: поле значения, динамик и шкала −30…+30 дБ.
+        # По умолчанию 0 дБ: подключение режима не меняет громкость (раньше NOP всегда снижал её на 15 дБ).
+        self.eq_preamp_row = QWidget()
+        preamp_lay = QVBoxLayout(self.eq_preamp_row)
+        preamp_lay.setContentsMargins(0, 0, 0, 0)
+        preamp_lay.setSpacing(2)
+        preamp_line = QHBoxLayout()
+        preamp_line.setSpacing(6)
+        self.eq_preamp_title = QLabel("Предусиление")
+        self.eq_preamp_spin = WheelSafeDoubleSpinBox()
+        self.eq_preamp_spin.setObjectName("eqgain")
+        self.eq_preamp_spin.setLocale(QLocale("ru_RU"))
+        self.eq_preamp_spin.setDecimals(1)
+        self.eq_preamp_spin.setRange(-NOP_APO_MAX_PREAMP_DB, NOP_APO_MAX_PREAMP_DB)
+        self.eq_preamp_spin.setSingleStep(0.5)
+        self.eq_preamp_spin.setValue(self.eq_preamp_db)
+        self.eq_preamp_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.eq_preamp_spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        self.eq_preamp_spin.setFixedSize(52, 22)
+        self.eq_preamp_spin.setToolTip("Предусиление в дБ: от −30 до +30. В режиме «Только NOP» меняет звук плеера, в режиме "
+                                       "«Всё устройство» действует, пока подключён системный эквалайзер. Работает и при выключенном EQ. "
+                                       "0 - громкость не меняется.")
+        self.eq_preamp_icon = QLabel()
+        self.eq_preamp_icon.setPixmap(make_icon("volume").pixmap(16, 16))
+        self.eq_preamp_min = QLabel(f"−{NOP_APO_MAX_PREAMP_DB} dB")
+        self.eq_preamp_max = QLabel(f"{NOP_APO_MAX_PREAMP_DB} dB")
+        for label in (self.eq_preamp_min, self.eq_preamp_max):
+            label.setObjectName("muted")
+            label.setProperty("i18n_skip", True)
+        self.eq_preamp_slider = ResetSlider(0, Qt.Orientation.Horizontal)       # двойной клик - 0 дБ
+        self.eq_preamp_slider.setRange(-NOP_APO_MAX_PREAMP_DB * 10, NOP_APO_MAX_PREAMP_DB * 10)   # десятые доли дБ
+        self.eq_preamp_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self.eq_preamp_slider.setTickInterval(100)
+        self.eq_preamp_slider.setValue(round(self.eq_preamp_db * 10))
+        self.eq_preamp_slider.setToolTip("Предусиление, дБ. Двойной клик - вернуть 0.")
+        preamp_line.addWidget(self.eq_preamp_title)
+        preamp_line.addWidget(self.eq_preamp_spin)
+        preamp_line.addWidget(self.eq_preamp_icon)
+        preamp_line.addWidget(self.eq_preamp_min)
+        preamp_line.addWidget(self.eq_preamp_slider, 1)
+        preamp_line.addWidget(self.eq_preamp_max)
+        preamp_lay.addLayout(preamp_line)
+        self.eq_preamp_slider.valueChanged.connect(self._apo_preamp_slider_changed)
+        self.eq_preamp_spin.valueChanged.connect(self._apo_preamp_spin_changed)
+        lay.addWidget(self.eq_preamp_row)
         # Keep the original EQ height. Connection controls live above the two
         # help tabs in the existing auxiliary window, not above the EQ bands.
         self.eq_apo_controls = QWidget(self)
@@ -22245,13 +22883,12 @@ class Window(QWidget):
         for index, (attr, text, slot) in enumerate((
                 ("eq_apo_connect", "Подключить", self.connect_system_equalizer),
                 ("eq_apo_check", "Проверить подключение", self.check_system_equalizer),
-                ("eq_apo_disconnect", "Отключить", self.disconnect_system_equalizer),
-                ("eq_apo_restore", "Восстановить настройки", lambda: self.disconnect_system_equalizer(restore=True)))):
+                ("eq_apo_disconnect", "Отключить", self.disconnect_system_equalizer))):
             button = QPushButton(text)
             button.setObjectName("chip")
             button.clicked.connect(slot)
             setattr(self, attr, button)
-            actions.addWidget(button, index // 2, index % 2)
+            actions.addWidget(button, 0, index)
         controls_layout.addWidget(self.eq_apo_actions_widget)
         self.eq_apo_diagnostics = QPushButton("Диагностика запуска")
         self.eq_apo_diagnostics.setObjectName("chip")
@@ -22269,6 +22906,10 @@ class Window(QWidget):
 
     def _apo_init(self):
         self.eq_scope = "system" if self.cfg.get("equalizer_scope") == "system" else "local"
+        try:
+            self.eq_preamp_db = round(max(-NOP_APO_MAX_PREAMP_DB, min(NOP_APO_MAX_PREAMP_DB, float(self.cfg.get("equalizer_preamp_db", 0.0)))), 1)
+        except (TypeError, ValueError):
+            self.eq_preamp_db = 0.0
         self._apo_endpoint = str(self.cfg.get("equalizer_apo_endpoint", ""))
         self._apo_directory = str(self.cfg.get("equalizer_apo_directory", ""))
         self._apo_linked = bool(self.cfg.get("equalizer_apo_linked", False))
@@ -22306,11 +22947,54 @@ class Window(QWidget):
         self._apo_watch.start()
 
     def _local_eq_enabled(self):
-        return self.equalizer_enabled and self.eq_scope == "local" and not (self._apo_linked or self._apo_uncertain)
+        # 1.4: предусиление действует и при выключенном EQ (как в режиме «Всё устройство»), поэтому ненулевое
+        # предусиление тоже включает обработку звука; полосы при этом применяются только при включённом EQ.
+        return ((self.equalizer_enabled or abs(float(self.eq_preamp_db)) >= 0.05)
+                and self.eq_scope == "local" and not (self._apo_linked or self._apo_uncertain))
+
+    def _local_eq_gains(self):
+        return list(self.equalizer_values) if self.equalizer_enabled else [0.0] * len(self.equalizer_values)
+
+    def _local_preamp_db(self):
+        return float(self.eq_preamp_db) if self.eq_scope == "local" else 0.0
 
     def _apo_set_state(self, state, ru="", en=""):
         self._apo_state, self._apo_detail = state, (ru, en)
         self._apo_refresh_ui()
+
+    def _eq_preamp_text(self) -> str:
+        """Предусиление для надписей: 0, +3, −6,5."""
+        value = float(self.eq_preamp_db)
+        if abs(value) < 0.05:
+            return "0"
+        return ("+" if value > 0 else "−") + f"{abs(value):.1f}".rstrip("0").rstrip(".")
+
+    def _apo_preamp_slider_changed(self, value):
+        self._apo_preamp_set(value / 10.0)
+
+    def _apo_preamp_spin_changed(self, value):
+        self._apo_preamp_set(float(value))
+
+    def _apo_preamp_set(self, value: float):
+        value = round(max(-NOP_APO_MAX_PREAMP_DB, min(NOP_APO_MAX_PREAMP_DB, float(value))), 1)
+        if value == self.eq_preamp_db and self.eq_preamp_slider.value() == round(value * 10):
+            return
+        self.eq_preamp_db = value
+        for widget, shown in ((self.eq_preamp_slider, round(value * 10)), (self.eq_preamp_spin, value)):   # без обратной петли
+            widget.blockSignals(True)
+            widget.setValue(shown)
+            widget.blockSignals(False)
+        self._apo_refresh_ui()
+        if self.eq_scope == "local" and not self._local_eq_enabled():
+            self.update_equalizer_routing()          # предусиление стало 0 и EQ выключен: обработка не нужна
+        else:
+            self.schedule_equalizer_restart(immediate=True)   # без задержки и для APO, и для «Только NOP»
+        if not hasattr(self, "_eq_save_timer"):
+            self._eq_save_timer = QTimer(self)
+            self._eq_save_timer.setSingleShot(True)
+            self._eq_save_timer.setInterval(650)
+            self._eq_save_timer.timeout.connect(self.save_settings)
+        self._eq_save_timer.start()   # на диск пишем с паузой, звук при этом уже изменён
 
     def _apo_refresh_ui(self):
         if not hasattr(self, "eq_apo_status"):
@@ -22327,22 +23011,31 @@ class Window(QWidget):
         self.eq_scope_combo.setCurrentIndex(self.eq_scope_combo.findData(self.eq_scope))
         self.eq_scope_combo.blockSignals(False)
         system = self.eq_scope == "system"
+        if hasattr(self, "eq_preamp_row"):
+            self.eq_preamp_row.setVisible(True)
+            self.eq_preamp_slider.setEnabled(not self._apo_testing)
+            self.eq_preamp_spin.setEnabled(not self._apo_testing)
         self.eq_apo_manage.setVisible(system or self._apo_linked or self._apo_uncertain)
         for widget in (self.eq_apo_devices, self.eq_apo_tool, self.eq_apo_actions_widget, self.eq_apo_status):
             widget.setVisible(system or self._apo_linked or self._apo_uncertain)
-        for button in (self.eq_apo_connect, self.eq_apo_check, self.eq_apo_disconnect, self.eq_apo_restore, self.eq_apo_tool):
+        for button in (self.eq_apo_connect, self.eq_apo_check, self.eq_apo_disconnect, self.eq_apo_tool):
             button.setEnabled(not self._apo_busy and not self._apo_testing)
         self.eq_apo_tool.setEnabled(not self._apo_busy and not self._apo_testing and not self._apo_tool_launching
             and not (self._apo_tool_process is not None and self._apo_tool_process.poll() is None))
         self.eq_scope_combo.setEnabled(not self._apo_busy and not self._apo_testing)
+        if hasattr(self, "eq_apo_diagnostics"):   # нужна только после запуска Configurator / при его ошибке
+            self.eq_apo_diagnostics.setVisible(bool(
+                getattr(self, "_apo_tool_result", None) or getattr(self, "_apo_tool_error", "")
+                or getattr(self, "_apo_tool_launching", False) or getattr(self, "_apo_tool_process", None) is not None))
         self.eq_apo_devices.setEnabled(not self._apo_busy and not self._apo_linked and not self._apo_uncertain)
         if self._apo_linked:
             self.eq_apo_connect.setEnabled(False)
-        self.eq_apo_note.setText(ui_text(*names[self._apo_state]) + ui_text(" · APO: запас −15 дБ", " · APO: −15 dB headroom")
-            if system else T("Звук обрабатывается через FFmpeg"))
+        self.eq_apo_note.setText(ui_text(*names[self._apo_state]) + ui_text(f" · APO: предусиление {self._eq_preamp_text()} дБ", f" · APO: preamp {self._eq_preamp_text()} dB")
+            if system else T("Звук обрабатывается через FFmpeg") + (ui_text(f" · предусиление {self._eq_preamp_text()} дБ", f" · preamp {self._eq_preamp_text()} dB")
+                                                           if abs(float(self.eq_preamp_db)) >= 0.05 else ""))
         self.eq_apo_note.setToolTip(ui_text(
-            "Изменения передаются только выбранному выходу. NOP не меняет маршрут воспроизведения Windows. Запас −15 дБ сохраняется при EQ ВЫКЛ; внутренний EQ отключён.",
-            "Changes affect only the selected endpoint. NOP does not change Windows playback routing. The −15 dB headroom stays with EQ OFF; internal EQ is disabled.") if system else ui_text(
+            f"Изменения передаются только выбранному выходу. NOP не меняет маршрут воспроизведения Windows. Предусиление ({self._eq_preamp_text()} дБ) сохраняется при EQ ВЫКЛ; внутренний EQ отключён.",
+            f"Changes affect only the selected endpoint. NOP does not change Windows playback routing. The preamp ({self._eq_preamp_text()} dB) stays with EQ OFF; internal EQ is disabled.") if system else ui_text(
             "Обрабатывает звук плеера. Системный APO управляется отдельно в режиме «Всё устройство».",
             "Processes the player's audio. Control system APO separately in Entire device mode."))
         if system:
@@ -22384,11 +23077,10 @@ class Window(QWidget):
                 self._apo_set_state("error", ru, en if separator else ru)
                 if result.get("permission") and operation != "inspect" and not elevate:
                     # This is separate from the connection/backup consent.
-                    self.show_message("Equalizer APO", ui_text(
-                        "Windows защищает файлы APO. Разрешить отдельному помощнику NOP изменить только запись NOP, её экспорт, состояние и резервную копию? Появится UAC. Помощник работает до закрытия NOP; права папок и реестр не изменяются.",
-                        "Windows protects APO files. Allow a separate NOP helper to modify only NOP's entry, export, state and backup? UAC will appear. The helper lasts until NOP closes; folder permissions and the registry stay unchanged."),
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-                        on_finished=lambda answer: self._apo_begin(operation, spec, True, after) if answer == QMessageBox.StandardButton.Yes else self._apo_admin_declined())
+                    self._apo_question(
+                        "Windows защищает файлы APO. Разрешить NOP изменить только свою запись? Появится запрос UAC.",
+                        "Windows protects the APO files. Allow NOP to change only its own entry? A UAC prompt will appear.",
+                        "settings", on_finished=lambda answer: self._apo_begin(operation, spec, True, after) if answer == QMessageBox.StandardButton.Yes else self._apo_admin_declined())
                 return
             if after:
                 after(result["value"])
@@ -22424,8 +23116,10 @@ class Window(QWidget):
         index = self.eq_apo_devices.findData(self._apo_endpoint)
         if index >= 0:
             self.eq_apo_devices.setCurrentIndex(index)
-        elif not self._apo_linked and devices and not self._apo_endpoint:
-            self._apo_endpoint = devices[0]["id"]
+        elif not self._apo_linked and devices:
+            # Пустой или устаревший выбор (например, после ручной правки APO): берём выход с назначенным APO, иначе первый.
+            self._apo_endpoint = next((d["id"] for d in devices if d["bound"]), devices[0]["id"])
+            self.eq_apo_devices.setCurrentIndex(max(0, self.eq_apo_devices.findData(self._apo_endpoint)))
         else:
             self.eq_apo_devices.setCurrentIndex(-1)
         self.eq_apo_devices.blockSignals(False)
@@ -22473,7 +23167,8 @@ class Window(QWidget):
                     "Файлы и привязка проверены; тест звука подтверждён пользователем." if self._apo_verified else "Файлы и привязка проверены. Нужна проверка звука.",
                     "Files and binding checked; the user confirmed the sound test." if self._apo_verified else "Files and binding checked. A sound test is required.")
                 spec = self._apo_spec()
-                expected = nop_apo_payload(spec["endpoint"], spec["frequencies"], spec["gains"], spec["enabled"], spec["stage"])
+                expected = nop_apo_payload(spec["endpoint"], spec["frequencies"], spec["gains"], spec["enabled"], spec["stage"],
+                                           preamp_db=spec["preamp"])
                 if snapshot["export"] != expected:
                     self._apo_dirty = True
         self.update_equalizer_routing()
@@ -22532,7 +23227,8 @@ class Window(QWidget):
         if not device:
             raise nop_apo_error("Выбранное устройство недоступно.", "The selected device is unavailable.")
         return {"endpoint": self._apo_endpoint, "stage": device["stage"], "enabled": self.equalizer_enabled,
-                "frequencies": list(self.eq_frequencies), "gains": list(self.equalizer_values), "test": test}
+                "frequencies": list(self.eq_frequencies), "gains": list(self.equalizer_values), "test": test,
+                "preamp": float(self.eq_preamp_db)}
 
     def connect_system_equalizer(self, _checked=False):
         if self._apo_busy or self._apo_testing:
@@ -22558,13 +23254,18 @@ class Window(QWidget):
                 self.open_apo_configurator()
                 return
             spec = self._apo_spec()
-            message = ui_text(
-                f"Устройство: {device['name']}\n{device['id']}\nКаталог: {self._apo_directory}\n\nУменьшите громкость. Создать точную резервную копию config.txt и добавить отдельный блок NOP с Include: {NOP_APO_FILE}? Блок ограничен этим устройством. Настройки остальных устройств сохранятся. Внутренний EQ отключится. Запас громкости −15 дБ остаётся даже при EQ ВЫКЛ. Чужие фильтры продолжают работать. После записи потребуется проверить звук.",
-                f"Device: {device['name']}\n{device['id']}\nFolder: {self._apo_directory}\n\nLower the volume. Create an exact config.txt backup and add a separate NOP block with Include: {NOP_APO_FILE}? It is restricted to this endpoint. Other endpoints keep their settings. Internal EQ will be disabled. The −15 dB headroom stays even with EQ OFF. Existing third-party filters remain active. A sound test is required after writing.")
-            self.show_message("Equalizer APO", message, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No, on_finished=lambda answer: self._apo_begin("connect", spec, after=self._apo_connected)
+            self._apo_question(
+                f"Устройство: {device['name']}\n\nУменьшите громкость и подключите NOP? Будет создана резервная копия config.txt и добавлен блок NOP только для этого устройства. Внутренний EQ отключится. После этого нужно проверить звук.",
+                f"Device: {device['name']}\n\nLower the volume and connect NOP? A config.txt backup will be made and a NOP block added for this device only. Internal EQ will turn off. A sound test follows.",
+                "eq", on_finished=lambda answer: self._apo_begin("connect", spec, after=self._apo_connected)
                 if answer == QMessageBox.StandardButton.Yes else None)
         self._apo_begin("inspect", after=discovered)
+
+    def _apo_question(self, ru, en, icon, on_finished):
+        """Вопрос «Да/Нет» в том же трёхзонном стиле, что и окно «Сохранить пресет»."""
+        return self.show_message("Equalizer APO", ui_text(ru, en),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            on_finished=on_finished, compact_message=(ru, en), framed_message=icon)
 
     def _apo_connected(self, result):
         self._apo_linked = True
@@ -22624,7 +23325,6 @@ class Window(QWidget):
         if self._apo_busy or self._apo_testing or self._closing:
             return
         if self._apo_tool_launching or self._apo_tool_process is not None and self._apo_tool_process.poll() is None:
-            self.show_apo_launch_diagnostics()
             return
         self._apo_verified = False
         self._apo_tool_error = ""
@@ -22662,6 +23362,7 @@ class Window(QWidget):
             return process, directory
         job = NopApoJob(start, self)
         self._apo_tool_job = job
+        self._apo_tool_unpin()
         def started():
             self._apo_tool_launching = False
             result = job.result or {"ok": False, "error": "APO launch worker stopped"}
@@ -22672,12 +23373,40 @@ class Window(QWidget):
                 if not self._closing:
                     self._apo_tool_timer.start()
                     self._apo_refresh_ui()
-                    self.show_apo_launch_diagnostics()
             elif not self._closing:
+                self._apo_tool_repin()
                 self._apo_tool_result = {"state": "error", "tool": tool, "error": result.get("error", "")}
                 self._apo_tool_failure()
         job.finished.connect(started)
         job.start()
+
+    def _apo_set_native_topmost(self, on: bool):
+        """Raises/lowers the 'always on top' state of NOP's window without recreating it (no flicker)."""
+        if os.name != "nt":
+            return
+        try:
+            from ctypes import wintypes
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                            ctypes.c_int, ctypes.c_int, wintypes.UINT]
+            user32.SetWindowPos.restype = wintypes.BOOL
+            insert_after = wintypes.HWND(-1 if on else -2)   # HWND_TOPMOST / HWND_NOTOPMOST
+            # SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
+            user32.SetWindowPos(wintypes.HWND(int(self.winId())), insert_after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        except Exception:  # noqa: BLE001
+            log.debug("подавленная ошибка", exc_info=True)
+
+    def _apo_tool_unpin(self):
+        # Configurator / Device Selector is another process: its window opens below a pinned NOP.
+        if getattr(self, "pinned", False) and not getattr(self, "_apo_tool_unpinned", False):
+            self._apo_tool_unpinned = True
+            self._apo_set_native_topmost(False)
+
+    def _apo_tool_repin(self):
+        if getattr(self, "_apo_tool_unpinned", False):
+            self._apo_tool_unpinned = False
+            if getattr(self, "pinned", False):
+                self._apo_set_native_topmost(True)
 
     def _apo_poll_tool(self):
         directory, process = self._apo_tool_directory, self._apo_tool_process
@@ -22691,12 +23420,15 @@ class Window(QWidget):
             log.debug("подавленная ошибка", exc_info=True)  # The next timer tick retries; no busy waiting in the GUI.
         result = self._apo_tool_result
         terminal = result.get("state") in ("error", "exited")
+        if terminal:
+            self._apo_tool_repin()   # the tool is closed: NOP goes back on top
         if not terminal and process.poll() is not None:
             result = dict(result, state="error", error=ui_text(
                 "Помощник запуска завершился без результата; проверьте его журнал.",
                 "The launcher exited without a result; check its log."))
             self._apo_tool_result = result
             terminal = True
+            self._apo_tool_repin()
         if terminal and not self._apo_tool_terminal_seen:
             self._apo_tool_terminal_seen = True
             code = result.get("exit_code")
@@ -22734,31 +23466,8 @@ class Window(QWidget):
         self._apo_verified = False
         self._apo_tool_error = self._apo_tool_error_text()
         self._apo_set_state("error", self._apo_tool_error, self._apo_tool_error)
-        self.show_apo_launch_diagnostics()
 
-    def show_apo_launch_diagnostics(self, _checked=False):
-        dialog = getattr(self, "_apo_tool_dialog", None)
-        created = dialog is None
-        if dialog is None:
-            dialog = InformationDialog(self, title="Диагностика запуска Equalizer APO", body="", details="")
-            dialog.setProperty("message_literal", True)
-            dialog.setProperty("message_plain", True)
-            self._apo_tool_dialog = dialog
-            def finished(_result):
-                self._apo_tool_dialog = None
-                dialog.deleteLater()
-            dialog.finished.connect(finished)
-        self._apo_refresh_tool_diagnostics()
-        if created:
-            dialog.update_language()
-            dialog.fit_content(initial=True)
-        dialog.showNormal(); dialog.raise_(); dialog.activateWindow()
-        return dialog
-
-    def _apo_refresh_tool_diagnostics(self):
-        dialog = getattr(self, "_apo_tool_dialog", None)
-        if dialog is None:
-            return
+    def _apo_diag_text(self):
         result = self._apo_tool_result
         statuses = {"starting": ("Запускается", "Starting"), "running": ("Процесс запущен; подключение ещё не проверено", "Process started; connection not verified"),
                     "awaiting_uac": ("Ожидается согласие UAC", "Waiting for UAC consent"), "exited": ("Процесс завершён", "Process exited"),
@@ -22766,28 +23475,50 @@ class Window(QWidget):
         state = ui_text(*statuses.get(result.get("state", "starting"), statuses["starting"]))
         directory = self._apo_tool_directory
         path = str(directory / "launch.log") if directory else ui_text("Журнал ещё не создан", "Log not created yet")
-        dialog.message_body = (self._apo_tool_error_text() if self._apo_tool_error else state) + "\n\n" + self._apo_tool_instructions() + "\n\n" + ui_text("Журнал: ", "Log: ") + path
-        log = ""
-        if directory and (directory / "launch.log").is_file():
-            try:
-                with (directory / "launch.log").open("rb") as handle:
-                    handle.seek(max(0, (directory / "launch.log").stat().st_size - 48000))
-                    log = handle.read(48000).decode("utf-8", errors="replace")
-            except OSError as exc:
-                log = str(exc)
-        dialog.message_details = json.dumps(result, ensure_ascii=False, indent=2) + "\n\n" + log
-        # Updating diagnostics must not refit/recenter a window the user moved.
-        dialog._fill_pages()
+        name = next((d["name"] for d in self._apo_endpoints if d["id"] == self._apo_endpoint), self._apo_endpoint_name)
+        parts = [self._apo_tool_error_text() if self._apo_tool_error else state,
+                 ui_text(f"Устройство: {name or 'не выбрано'}", f"Device: {name or 'not selected'}")]
+        if self._apo_tool_error:
+            parts.append(ui_text("Запустите тот же EXE из Проводника: если ошибка повторяется, причина не в NOP.",
+                                 "Run the same EXE from Explorer: if it fails there too, NOP is not the cause."))
+        parts.append(ui_text("Журнал: ", "Log: ") + path)
+        return "\n\n".join(parts)
+
+    def show_apo_launch_diagnostics(self, _checked=False):
+        dialog = getattr(self, "_apo_tool_dialog", None)
+        if dialog is not None:
+            self._apo_refresh_tool_diagnostics()
+            dialog.showNormal(); dialog.raise_(); dialog.activateWindow()
+            return dialog
+        text = self._apo_diag_text()
+        dialog = self.show_message("Диагностика запуска Equalizer APO", text, QMessageBox.StandardButton.Ok,
+                                   QMessageBox.StandardButton.Ok, compact_message=(text, text),
+                                   framed_message="settings")
+        # Путь к журналу и GUID можно выделить и скопировать.
+        dialog.confirmation_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._apo_tool_dialog = dialog
+        dialog.finished.connect(lambda _result: setattr(self, "_apo_tool_dialog", None))
+        return dialog
+
+    def _apo_refresh_tool_diagnostics(self):
+        dialog = getattr(self, "_apo_tool_dialog", None)
+        if dialog is None:
+            return
+        text = self._apo_diag_text()
+        if dialog._compact_message and dialog._compact_message[0] == text:
+            return
+        dialog._compact_message = (text, text)
+        dialog.confirmation_label.setText(text)
+        dialog.fit_content()   # позиция окна сохраняется, меняется только размер под новый текст
 
 
     def disconnect_system_equalizer(self, _checked=False, restore=False):
         if self._apo_busy or self._apo_testing:
             return
-        self.show_message("Equalizer APO", ui_text(
-            "Уменьшите громкость Windows перед отключением: запас −15 дБ будет снят. Удалить только блок подключения NOP? Правки других приложений и ваши последующие изменения сохранятся. APO останется назначенным устройству. Резервная копия сохраняется. Для смены устройства затем выберите другой выход и подключите NOP заново.",
-            "Lower Windows volume before disconnecting: the −15 dB headroom will be removed. Remove only NOP's connection block? Other applications' settings and your later edits will be preserved. APO stays assigned to the endpoint. The backup is kept. To switch endpoints, select another output and connect NOP again."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-            on_finished=lambda answer: self._apo_begin("restore" if restore else "disconnect", after=self._apo_disconnected)
+        self._apo_question(
+            f"Уменьшите громкость Windows: предусиление ({self._eq_preamp_text()} дБ) будет снято. Отключить NOP? Удалится только блок NOP, резервная копия сохранится.",
+            f"Lower Windows volume: the preamp ({self._eq_preamp_text()} dB) will be removed. Disconnect NOP? Only the NOP block is removed; the backup is kept.",
+            "stop", on_finished=lambda answer: self._apo_begin("restore" if restore else "disconnect", after=self._apo_disconnected)
             if answer == QMessageBox.StandardButton.Yes else self._apo_cancel_disconnect())
 
     def _apo_cancel_disconnect(self):
@@ -22826,17 +23557,16 @@ class Window(QWidget):
             return
         self._apo_dirty = False
         self._apo_begin("sync", spec, after=lambda _value: self._apo_set_state(
-            "connected" if self._apo_verified else "setup", "Синхронизировано; запас −15 дБ.", "Synchronized; −15 dB headroom."))
+            "connected" if self._apo_verified else "setup", f"Синхронизировано; предусиление {self._eq_preamp_text()} дБ.", f"Synchronized; preamp {self._eq_preamp_text()} dB."))
 
     def _apo_offer_sound_test(self):
         if (self._apo_testing or not self._apo_linked or self._apo_state == "error" or self._apo_tool_launching
                 or self._apo_tool_process is not None and self._apo_tool_process.poll() is None):
             return
-        self.show_message("Equalizer APO", ui_text(
-            "Включите негромкую музыку в другом приложении на выбранном устройстве в общем режиме. NOP временно уменьшит её громкость ещё на 12 дБ. Начать проверку? После ответа исходная конфигурация вернётся. Проверяется весь путь Windows; одного наличия файлов недостаточно.",
-            "Play quiet music in another application on the selected endpoint in shared mode. NOP will temporarily attenuate it by another 12 dB. Start the test? The original configuration will return after your answer. This checks the Windows audio path; files alone are not proof."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-            on_finished=lambda answer: self._apo_start_sound_test() if answer == QMessageBox.StandardButton.Yes else None)
+        self._apo_question(
+            "Включите негромкую музыку в другом приложении. NOP временно приглушит её на 12 дБ. Начать проверку?",
+            "Play quiet music in another application. NOP will temporarily lower it by 12 dB. Start the test?",
+            "volume", on_finished=lambda answer: self._apo_start_sound_test() if answer == QMessageBox.StandardButton.Yes else None)
 
     def _apo_start_sound_test(self):
         if (self._apo_busy or not self._apo_linked or self._apo_tool_launching or self._apo_tool_error
@@ -22848,11 +23578,10 @@ class Window(QWidget):
         self._apo_begin("sync", self._apo_spec(test=True), after=self._apo_ask_sound_result)
 
     def _apo_ask_sound_result(self, _result):
-        self._apo_test_dialog = self.show_message("Equalizer APO", ui_text(
-            "Звук другого приложения на выбранном устройстве стал заметно тише? После ответа NOP вернёт обычный уровень. Если эффекта нет, ответьте «Нет» и проверьте Configurator, перезапуск и общий режим вывода.",
-            "Did the other application's sound on the selected endpoint become noticeably quieter? NOP will restore the normal level after your answer. If there was no effect, choose No and check Configurator, restart and shared output mode."),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
-            on_finished=self._apo_finish_sound_test)
+        self._apo_test_dialog = self._apo_question(
+            "Звук стал заметно тише? Если нет, ответьте «Нет» и проверьте Configurator и перезапуск Windows.",
+            "Did the sound become noticeably quieter? If not, choose No and check Configurator and the Windows restart.",
+            "volume", on_finished=self._apo_finish_sound_test)
         # An unattended dialog must not leave persistent test attenuation.
         self._apo_test_timeout = QTimer(self._apo_test_dialog)
         self._apo_test_timeout.setSingleShot(True)
@@ -22876,7 +23605,7 @@ class Window(QWidget):
     def equalizer_apo_text(self):
         endpoint = self._apo_endpoint if NOP_APO_GUID.fullmatch(self._apo_endpoint) else "{00000000-0000-0000-0000-000000000000}"
         return nop_apo_payload(endpoint, self.eq_frequencies, self.equalizer_values,
-                               self.equalizer_enabled).decode("utf-8")
+                               self.equalizer_enabled, preamp_db=float(self.eq_preamp_db)).decode("utf-8")
 
     def export_equalizer_apo(self):
         return CnpFileDialog.choose(self, "Экспорт эквалайзера", str(DATA_DIR / "NOP_equalizer_export.txt"),
@@ -22897,6 +23626,7 @@ class Window(QWidget):
     def show_system_equalizer_help(self):
         dialog = self.open_information("system_eq")
         self._system_eq_dialog = dialog
+        dialog.use_accent_frame()
         if not dialog.property("eqActionsInstalled"):
             dialog.setProperty("eqActionsInstalled", True)
             dialog.layout().itemAt(0).widget().layout().insertWidget(1, self.eq_apo_controls)
@@ -22907,8 +23637,7 @@ class Window(QWidget):
             dialog.finished.connect(detach_apo_controls)
             actions = QHBoxLayout()
             dialog.layout().itemAt(0).widget().layout().insertLayout(2, actions)
-            for name, label, slot in (("eqExport", "Экспорт эквалайзера", self.export_equalizer_apo),
-                                      ("eqDisableLocal", "Выключить EQ NOP", lambda: self.set_equalizer_enabled(False))):
+            for name, label, slot in (("eqExport", "Экспорт эквалайзера", self.export_equalizer_apo),):
                 button = QPushButton(T(label), dialog)
                 button.setObjectName(name)
                 button.setProperty("i18n_skip", True)
@@ -22999,7 +23728,7 @@ class Window(QWidget):
         self.eq_frequencies = [f for f, _ in pairs]
         self.equalizer_values = [v for _, v in pairs]
         self.rebuild_eq_bands()
-        self.schedule_equalizer_restart()
+        self.schedule_equalizer_restart(immediate=True)
         self.save_settings()
 
     def add_eq_frequency(self):
@@ -23014,7 +23743,7 @@ class Window(QWidget):
         self.eq_frequencies = [f for f, _ in pairs]
         self.equalizer_values = [v for _, v in pairs]
         self.rebuild_eq_bands()
-        self.schedule_equalizer_restart(); self.save_settings()
+        self.schedule_equalizer_restart(immediate=True); self.save_settings()
 
     def remove_eq_frequency(self):
         if len(self.eq_frequencies) <= 2:
@@ -23028,7 +23757,7 @@ class Window(QWidget):
             return
         idx = self.eq_frequencies.index(frequency)
         self.eq_frequencies.pop(idx); self.equalizer_values.pop(idx)
-        self.rebuild_eq_bands(); self.schedule_equalizer_restart(); self.save_settings()
+        self.rebuild_eq_bands(); self.schedule_equalizer_restart(immediate=True); self.save_settings()
 
     @staticmethod
 
@@ -23491,7 +24220,7 @@ class Window(QWidget):
         )
         self.equalizer_preset = key
         self.load_equalizer_values()
-        self.schedule_equalizer_restart()
+        self.schedule_equalizer_restart(immediate=True)
         self.save_settings()
 
     def _commit_eq_gain(self, index: int, value: float, slider: QSlider | None = None,
@@ -23511,7 +24240,7 @@ class Window(QWidget):
             value_box.blockSignals(False)
         # Ручная настройка переводит профиль в пользовательский.
         self.equalizer_preset = "custom"
-        self.schedule_equalizer_restart()
+        self.schedule_equalizer_restart(immediate=True)
         if hasattr(self, "eq_preset"):
             self.eq_preset.blockSignals(True)
             self.eq_preset.setCurrentIndex(max(0, self.eq_preset.findData("custom")))
@@ -23571,7 +24300,7 @@ class Window(QWidget):
             self._set_window_status(display_name(self.current) + f"  ·  {suffix}")
 
     def sync_ff_equalizer(self):
-        self.player.set_equalizer(self._local_eq_enabled(), self.equalizer_values, self.eq_frequencies)
+        self.player.set_equalizer(self._local_eq_enabled(), self._local_eq_gains(), self.eq_frequencies, self._local_preamp_db())
 
     def update_volume_ui(self, value: int):
         self.vol_icon.setPixmap(make_icon("mute" if value == 0 else "volume", ICON_MUTED).pixmap(16, 16))
@@ -23609,7 +24338,18 @@ class Window(QWidget):
             self._eq_restart_timer.stop()
             self.stop_equalizer_audio()
 
-    def schedule_equalizer_restart(self, delay_ms: int = 250):
+    def schedule_equalizer_restart(self, delay_ms: int = 250, immediate: bool = False):
+        if immediate:
+            # Preset / band changes apply at once: no debounce for the local DSP and none for APO sync.
+            self._eq_restart_timer.stop()
+            if self.eq_scope == "system" and self._apo_linked:
+                self._apo_dirty = True
+                self._apo_sync_timer.stop()
+                if not self._apo_blocked and not self._apo_testing:
+                    self._apo_sync()
+            if self._local_eq_enabled() and self.current is not None:
+                self.restart_equalizer_audio()
+            return
         self.schedule_apo_sync()
         if self._local_eq_enabled() and self.current is not None:
             self._eq_restart_timer.start(delay_ms)
@@ -23620,6 +24360,10 @@ class Window(QWidget):
             return
         if not self._local_eq_enabled() or self.current is None:
             return
+        live = self.eq_audio_thread
+        if live is not None and live.isRunning() and live.live and list(live.frequencies) == list(self.eq_frequencies):
+            if live.update_eq(self._local_eq_gains(), self._local_preamp_db()):
+                return   # фильтры обновлены на лету: звук не перезапускался
         state = self.player.playbackState()
         if state == QMediaPlayer.PlaybackState.StoppedState:
             return
@@ -23628,9 +24372,9 @@ class Window(QWidget):
         self.stop_equalizer_audio()
         self.audio.setVolume(0.0)
         thread = EqualizerAudioThread(
-            self.current, position, self.equalizer_values,
+            self.current, position, self._local_eq_gains(),
             self.volume.value() / 100,
-            frequencies=self.eq_frequencies, parent=self
+            frequencies=self.eq_frequencies, parent=self, preamp_db=self._local_preamp_db()
         )
         thread.failed.connect(self.on_equalizer_error)
         self.eq_audio_thread = thread
@@ -25411,6 +26155,7 @@ class Window(QWidget):
             self.save_settings()
 
     def set_pinned(self, on: bool, initial: bool = False):
+        self._apo_tool_unpinned = False
         self.pinned = on
         pos = self.pos()
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on)
@@ -25973,6 +26718,9 @@ class Window(QWidget):
         self.video.update()
 
     def mousePressEvent(self, e):
+        if isinstance(self.childAt(e.position().toPoint()), QScrollBar):
+            e.accept()  # ползунок прокрутки не должен двигать окно
+            return
         if (e.button() == Qt.MouseButton.LeftButton and self.windowHandle()
                 and not self._is_fullscreen_layout()):
             start_window_move(self)  # перетаскивание без рамки
@@ -26117,6 +26865,7 @@ class Window(QWidget):
             "equalizer_frequencies": list(self.eq_frequencies),
             "equalizer_custom_presets": self.eq_custom_presets,
             "equalizer_scope": self.eq_scope,
+            "equalizer_preamp_db": self.eq_preamp_db,
             "equalizer_apo_endpoint": self._apo_endpoint,
             "equalizer_apo_endpoint_name": self._apo_endpoint_name,
             "equalizer_apo_directory": self._apo_directory,
@@ -26803,8 +27552,9 @@ class Window(QWidget):
                         entry_url = f"https://www.youtube.com/watch?v={entry.get("id", "")}"
                     download_url(entry_url, source)
         except ValueError as exc:
-            self.lbl_session.setText(self._dl_source_error_text(exc))
-            self.show_message("NOP", self._dl_source_error_text(exc))
+            _msg = self._dl_source_error_text(exc)
+            self.lbl_session.setText(_msg)
+            self.show_notice("NOP", _msg, _msg)  # 1.4: окно в трёхзонном стиле, как «Сохранить эквалайзер»
             return
         self.apply_folder_text()
         self._dl_active = True
@@ -26817,7 +27567,6 @@ class Window(QWidget):
         self.dl_activity_label.setText(ui_text("Подготовка списка…", "Preparing the queue…"))
         self.update_download_state()
         self.btn_dl_pause.setEnabled(True)
-        self.btn_retry_failed.setEnabled(False)
         self.btn_dl_pause.setChecked(False)
         self.btn_dl_pause.setText("Пауза загрузок")
         self.download_table.setRowCount(0)
@@ -26866,15 +27615,55 @@ class Window(QWidget):
         self.worker.queue_items.connect(self.on_download_queue)
         self.worker.item_update.connect(self.on_download_item_update)
         self.worker.start()
+        self._show_download_queue_panel()
 
-    def retry_failed_downloads(self):
-        if self.worker is None or self.worker.isRunning():
+    def _show_download_queue_panel(self):
+        """1.4: при старте загрузки сразу показываем панель «Очередь и прогресс».
+        Состояние не сохраняем в настройки: это временное автооткрытие, а не выбор пользователя."""
+        if getattr(self, "download_info_visible", False):
             return
-        failed = list(getattr(self.worker, "_failed_entries", []))
-        if not failed:
-            self.lbl_session.setText("Загрузка: нет ошибок для повтора")
+        self.set_panel_visible("download_info", True, save=False)
+
+    def _explain_browser_cookies_failure(self, worker):
+        """1.4: если загрузка с cookies выбранного браузера не удалась из-за доступа/входа,
+        показываем окно с объяснением возможных причин (в стиле окна «Сохранить эквалайзер»)."""
+        if worker is None:
             return
-        self.start_job(None, retry_entries=failed)
+        try:
+            browser = worker._cookie_browser_in_use()
+        except Exception:  # noqa: BLE001
+            return
+        if not browser:
+            return
+        texts = [str(getattr(worker, "error_text", "") or "")]
+        for state in getattr(self, "_download_states", {}).values():
+            if state.get("stage") == "failed":
+                texts.append(str(state.get("message") or ""))
+        blob = " ".join(texts).lower()
+        keywords = ("cookies", "sign in", "log in", "login", "not a bot", "confirm you", "authenticat",
+                    "куки", "войд", "вход")
+        if not any(word in blob for word in keywords):
+            return
+        name = COOKIE_BROWSER_NAMES.get(browser, str(browser))
+        ru = (f"Не удалось скачать с cookies браузера {name}. Что может быть не так:\n\n"
+              f"• {name} не установлен или им ещё не пользовались под этим пользователем Windows.\n"
+              f"• {name} открыт: закройте его полностью, включая фоновые процессы (в трее), и повторите.\n"
+              f"• В {name} вы не вошли в аккаунт YouTube, либо вход выполнен в другом профиле браузера.\n"
+              f"• Сессия устарела: войдите в аккаунт в {name} заново.\n"
+              f"• Новые версии Chrome и Edge шифруют cookies так, что их не всегда можно прочитать. "
+              f"Попробуйте Firefox.\n"
+              f"• NOP и браузер запущены от разных пользователей Windows (или один из них от администратора).\n\n"
+              f"Если не помогло, выберите другой браузер или файл cookies.txt.")
+        en = (f"Download with {name} cookies failed. What may be wrong:\n\n"
+              f"• {name} is not installed, or has not been used under this Windows user.\n"
+              f"• {name} is open: close it completely, including background processes (system tray), and try again.\n"
+              f"• You are not signed in to YouTube in {name}, or you signed in under a different browser profile.\n"
+              f"• The session has expired: sign in again in {name}.\n"
+              f"• Recent Chrome and Edge versions encrypt cookies in a way that cannot always be read. "
+              f"Try Firefox.\n"
+              f"• NOP and the browser run under different Windows users (or one of them as administrator).\n\n"
+              f"If that does not help, choose another browser or a cookies.txt file.")
+        self.show_notice("Cookies браузера", ru, en)
 
     def toggle_download_pause(self, paused: bool):
         if self.worker is None or not self.worker.isRunning():
@@ -27041,7 +27830,6 @@ class Window(QWidget):
         self.btn_dl_cancel.setEnabled(False)
         worker = self.worker
         failed = list(getattr(worker, "_failed_entries", [])) if worker else []
-        self.btn_retry_failed.setEnabled(bool(failed))
         cancelled = bool(worker and worker._stop_event.is_set())
         for state in getattr(self, "_download_states", {}).values():
             if state.get("stage") not in {"done", "failed", "cancelled"}:
@@ -27056,6 +27844,8 @@ class Window(QWidget):
         else:
             message = ""
         self.lbl_session.setText(message)
+        if not cancelled:
+            self._explain_browser_cookies_failure(worker)
         self.lbl_speed.setText(ui_text("Скорость: —", "Speed: —"))
         if not getattr(self, "_download_states", {}):
             self.bar.setRange(0,1)
@@ -27281,6 +28071,13 @@ class Window(QWidget):
             self._transcode_probe_ready(self._transcode_probe_generation,source,info)
 
 
+    def _external_format_reason(self, category, extension):
+        title, names, exe = CONVERSION_EXTERNAL_FORMATS[(category, extension)]
+        if find_extra_converter(*names):
+            return ""
+        return ui_text(f"Нужна программа {title} ({exe}). Положите её в папку converters рядом с NOP.",
+                       f"{title} ({exe}) is required. Put it into the converters folder next to NOP.")
+
     def _conversion_format_reason(self, category, extension):
         capabilities = getattr(self, "_conversion_capabilities", {})
         if category in CONVERSION_FFMPEG_PROFILES:
@@ -27292,11 +28089,28 @@ class Window(QWidget):
             profile = CONVERSION_FFMPEG_PROFILES[category].get(extension)
             if profile is None:
                 return ui_text("Нет профиля этого формата.", "No profile for this format.")
+            if (category, extension) in CONVERSION_EXTERNAL_FORMATS:
+                reason = self._external_format_reason(category, extension)
+                if reason:
+                    return reason
+                try:  # FFmpeg декодирует исходник во временный WAV/PNG для внешней программы
+                    conversion_require_codecs(caps, *(("wav", "pcm_s16le") if category == "Аудио" else ("image2", "png")))
+                except RuntimeError as exc:
+                    return str(exc)
+                return ""
+            if (category, extension) in CONVERSION_PYTHON_FORMATS:
+                try:  # FFmpeg только читает исходник; файл записывает NOP
+                    conversion_require_codecs(caps, *(("srt", "srt") if category == "Субтитры" else ("image2", "png")))
+                except RuntimeError as exc:
+                    return str(exc)
+                return ""
             try:
                 conversion_require_codecs(caps, *profile)
             except RuntimeError as exc:
                 return str(exc)
             return ""
+        if (category, extension) in CONVERSION_EXTERNAL_FORMATS:
+            return self._external_format_reason(category, extension)
         key, tool, title = {
             "Документы": ("office", conversion_office_tool, "LibreOffice"),
             "Таблицы": ("office", conversion_office_tool, "LibreOffice"),
@@ -27335,10 +28149,81 @@ class Window(QWidget):
                     "The installed engine has this profile; input compatibility is checked when starting.") if known else ui_text(
                     "Экспорт этого формата пока не подтверждён; движок проверит его при запуске. Наличие программы не гарантирует экспорт.",
                     "Export is not confirmed yet; the engine will check it when starting. Finding the program does not guarantee export.")))
+        self._update_conversion_hint()
         if hasattr(self, "transcode_codec"):
             self._transcode_codec_choices()
 
+    def _conversion_setup_hint(self, category) -> str:
+        """Что нужно установить, чтобы стали доступны форматы выбранной категории (пустая строка, если всё доступно)."""
+        missing = [ext for ext, _label in CONVERSION_FORMATS.get(category, []) if self._conversion_format_reason(category, ext)]
+        if not missing:
+            return ""
+        names = ", ".join("." + e for e in missing)
+        ru = f"Недоступно в этой категории: {names}. "
+        en = f"Not available in this category: {names}. "
+        external = [e for e in missing if (category, e) in CONVERSION_EXTERNAL_FORMATS]
+        rest = [e for e in missing if e not in external]
+        if external:
+            programs = sorted({f"{CONVERSION_EXTERNAL_FORMATS[(category, e)][0]} ({CONVERSION_EXTERNAL_FORMATS[(category, e)][2]})" for e in external})
+            ru += "Нужна программа: " + ", ".join(programs) + ". Положите её в папку converters рядом с NOP. "
+            en += "Needs: " + ", ".join(programs) + ". Put it into the converters folder next to NOP. "
+        if category == "3D-модели" and rest:
+            blender = find_converter_tool("blender.exe", "blender")
+            if not blender:
+                ru += "Blender не найден: положите его в папку converters или установите с blender.org."
+                en += "Blender was not found: put it into the converters folder or install it from blender.org."
+            else:
+                groups = []
+                if "3ds" in rest:
+                    groups.append(("3DS", "3DS", "Autodesk 3DS format"))
+                if "x3d" in rest or "wrl" in rest:
+                    groups.append(("X3D и WRL", "X3D and WRL", "Web3D X3D/VRML2 format"))
+                if groups:
+                    ru += ("Нужны расширения Blender с extensions.blender.org: "
+                           + "; ".join(f"{f} — «{n}»" for f, _e, n in groups)
+                           + f". Откройте Blender ({blender}): Edit → Preferences → Get Extensions, найдите расширение, нажмите Install и перезапустите NOP. ")
+                    en += ("Blender extensions from extensions.blender.org are needed: "
+                           + "; ".join(f"{e} - \"{n}\"" for _f, e, n in groups)
+                           + f". Open Blender ({blender}): Edit > Preferences > Get Extensions, find the extension, click Install and restart NOP. ")
+                if "dae" in rest:
+                    ru += ("DAE: в Blender 5.0 и новее Collada удалён. Нужно расширение «AssetKit» (github.com/recp/assetkit-blender, "
+                           "пакет windows-x64): Edit → Preferences → Add-ons → Install from Disk, затем перезапустите NOP.")
+                    en += ("DAE: Collada was removed in Blender 5.0 and newer. The \"AssetKit\" extension is needed (github.com/recp/assetkit-blender, "
+                           "windows-x64 package): Edit > Preferences > Add-ons > Install from Disk, then restart NOP.")
+        elif category == "Электронные книги" and rest:
+            if not find_converter_tool("ebook-convert.exe", "ebook-convert"):
+                ru += "Calibre не найден: положите его в папку converters или установите с calibre-ebook.com."
+                en += "Calibre was not found: put it into the converters folder or install it from calibre-ebook.com."
+            else:
+                ru += "Установленный Calibre не подтвердил запись этих форматов."
+                en += "The installed Calibre did not confirm writing these formats."
+        elif category in CONVERSION_FFMPEG_PROFILES and rest:
+            if not find_converter_tool("ffmpeg.exe", "ffmpeg"):
+                ru += "FFmpeg не найден."
+                en += "FFmpeg was not found."
+            else:
+                listed = ", ".join("." + e for e in rest)
+                ru += (f"Установленный FFmpeg собран без нужных кодировщиков (для {listed}). "
+                       "Нужна сборка FFmpeg «release essentials» или «full» с gyan.dev (там есть libspeex и другие кодеки).")
+                en += (f"The installed FFmpeg was built without the needed encoders (for {listed}). "
+                       "Use the \"release essentials\" or \"full\" FFmpeg build from gyan.dev (it includes libspeex and more codecs).")
+        elif rest:
+            first = self._conversion_format_reason(category, rest[0])
+            ru += first
+            en += first
+        return ui_text(ru.strip(), en.strip())
 
+    def _update_conversion_hint(self):
+        label = getattr(self, "converter_hint", None)
+        if label is None:
+            return
+        try:
+            text = self._conversion_setup_hint(choice_text(self.converter_category))
+        except Exception:  # noqa: BLE001
+            log.debug("подсказка недоступных форматов", exc_info=True)
+            text = ""
+        label.setText(text)
+        label.setVisible(bool(text))
 
     def _start_transcode_probe(self):
         if self._closing or not getattr(self, "_transcode_probe_pending", None):

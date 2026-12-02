@@ -1,4 +1,4 @@
-"""NOP 1.3 build orchestrator: pinned downloads -> frozen app -> Inno Setup installer -> verification.
+"""NOP 1.4 build orchestrator: pinned downloads -> frozen app -> Inno Setup installer -> verification.
 
 Run through BUILD_NOP_SETUP.bat (it first provisions a private Python 3.13 under .build\\python), or directly:
     .build\\python\\python.exe build\\build_kit.py [--offline] [--skip-verify] [--verify-install] [--clean]
@@ -23,10 +23,11 @@ HERE = Path(__file__).resolve().parent
 KIT = HERE.parent
 sys.path.insert(0, str(HERE))
 import kitlib  # noqa: E402
+import signing  # noqa: E402
 from kitlib import KitError, log  # noqa: E402
 
-APP_VERSION = "1.3"
-SOURCE = KIT / "source" / "NOP_1_3.py"
+APP_VERSION = "1.4"
+SOURCE = KIT / "source" / "NOP_1_4.py"
 CONFIG = KIT / "config"
 WORK = KIT / ".build"
 CACHE = KIT / "cache"            # pinned downloads; copy files here to build without internet
@@ -34,7 +35,9 @@ DIST = KIT / "dist"
 ART = WORK / "art"
 COMPONENTS = WORK / "components"
 PAYLOAD = WORK / "payload"
-ENGINE_DIR = WORK / "engines"      # prepared converters\<name> folders
+ENGINE_DIR = WORK / "engines"      # prepared converters\<name> folders (engines and extra tools)
+TOOLS_LOCK = CONFIG / "tools.lock.json"
+TOOLS_WORK = WORK / "tool-extract"
 PYI_DIST = WORK / "pyinstaller-dist"
 PYI_WORK = WORK / "pyinstaller-work"
 INNO_DIR = WORK / "innosetup"
@@ -70,7 +73,7 @@ def validate_source(path: Path) -> str:
         raise KitError(f"{Path(path).name} has a syntax error at line {exc.lineno}: {exc.msg}") from None
     missing = [f"  {name}  ({why})" for name, why in REQUIRED_HOOKS.items() if name not in text]
     if missing:
-        raise KitError(f"{Path(path).name} lacks parts the installer needs. Base your changes on source\\NOP_1_3.py and keep:\n"
+        raise KitError(f"{Path(path).name} lacks parts the installer needs. Base your changes on source\\NOP_1_4.py and keep:\n"
                        + "\n".join(missing))
     match = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"', text, re.M)
     if not match:
@@ -100,7 +103,7 @@ def associations_inc(extensions: list[str]) -> str:
 def manifest_xml() -> str:
     return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="CheNik.NikOmniPlayer" version="1.3.0.0" processorArchitecture="amd64"/>
+  <assemblyIdentity type="win32" name="CheNik.NikOmniPlayer" version="1.4.0.0" processorArchitecture="amd64"/>
   <description>NOP - NikOmniPlayer</description>
   <dependency>
     <dependentAssembly>
@@ -170,7 +173,7 @@ coll = COLLECT(exe, analysis.binaries, analysis.datas, strip=False, upx=False, n
 
 
 def third_party_notices(lock: dict) -> str:
-    lines = ["NOP 1.3 - third-party components bundled with the installer", "=" * 60, ""]
+    lines = ["NOP 1.4 - third-party components bundled with the installer", "=" * 60, ""]
     for name, item in lock["components"].items():
         lines += [f"{name} {item['version']}", f"  license: {item['license']}", f"  source:  {item.get('source', item['url'])}",
                   f"  sha256 of the downloaded archive: {item['sha256']}", ""]
@@ -178,6 +181,15 @@ def third_party_notices(lock: dict) -> str:
     if apo:
         lines += [f"Equalizer APO {apo['version']} (installer embedded in NOP_Setup.exe, installed as a separate program)",
                   f"  license: {apo['license']}", f"  source:  {apo['source']}", f"  sha256 of the installer: {apo['sha256']}", ""]
+    if ENGINE_DIR.is_dir():
+        for _name, item in present_tools(ENGINE_DIR):
+            lines += [f"{item['title']} - {item['version']} (converters\\{item['dest']}, a separate program)",
+                      f"  license: {item['license']}", f"  source:  {item.get('source', item.get('url', ''))}",
+                      f"  sha256 of the downloaded package: {tool_pinned_sha256(item) or 'taken from the winget manifest / local copy'}", ""]
+    if (ENGINE_DIR / "blender").is_dir():
+        for entry in blender_extension_manifests(ENGINE_DIR / "blender"):
+            lines += [f"Blender extension: {entry['name'] or entry['id']} {entry['version']} (converters\\blender\\portable)",
+                      f"  license: {entry['license'] or 'see the extension'}", f"  source:  https://extensions.blender.org", ""]
     lines += ["FFmpeg is distributed under the GNU GPL and libmpv under the GNU LGPL. Their corresponding source code is",
               "available at the source links above; the unmodified binaries are placed next to NOP.exe as separate programs.",
               "Python packages (PyQt6 under GPL-3.0/commercial, numpy, Pillow, PyMuPDF under AGPL-3.0/commercial, mutagen,",
@@ -284,14 +296,14 @@ def installer_package_manifest() -> str:
 
     python_version = ".".join(str(part) for part in sys.version_info[:3])
     media_lines_ru = [
-        "NOP — NikOmniPlayer 1.3",
+        "NOP — NikOmniPlayer 1.4",
         f"Python {python_version} — встроенная среда выполнения",
         f"libmpv — {components['libmpv']['version']}",
         f"FFmpeg / ffprobe — {components['ffmpeg']['version']}",
         f"Deno — {components['deno']['version']} (JavaScript-среда для yt-dlp EJS)",
     ]
     media_lines_en = [
-        "NOP — NikOmniPlayer 1.3",
+        "NOP — NikOmniPlayer 1.4",
         f"Python {python_version} — embedded runtime",
         f"libmpv — {components['libmpv']['version']}",
         f"FFmpeg / ffprobe — {components['ffmpeg']['version']}",
@@ -306,6 +318,12 @@ def installer_package_manifest() -> str:
         "Blender — 3D-модели",
     ]
     engine_lines_en = [item["title"] for item in engine_items.values()]
+    tool_names_ru = {"ghostscript": "Ghostscript — PostScript для документов", "libheif": "libheif — изображения HEIC и HEIF",
+                     "musepack": "Musepack — аудио MPC", "monkeysaudio": "Monkey's Audio — аудио APE"}
+    if (PAYLOAD / "converters").is_dir():
+        for tool_name, tool_item in present_tools(PAYLOAD / "converters"):
+            engine_lines_ru.append(tool_names_ru.get(tool_name, tool_item["title"]))
+            engine_lines_en.append(tool_item["title"])
     media_lines_ru = ["• " + item for item in media_lines_ru]
     media_lines_en = ["• " + item for item in media_lines_en]
     python_lines = ["• " + item for item in python_lines]
@@ -489,8 +507,11 @@ def _winget_download(item: dict, folder: Path) -> tuple[Path, str]:
                         check=False, timeout=3600)
     files = [p for p in folder.iterdir() if p.suffix.lower() in {".msi", ".zip", ".exe"}]
     if result.returncode != 0 or not files:
+        output = (result.stdout or "") + (result.stderr or "")
+        if result.returncode == 0x8A150014 or re.search(r"No package found|Не найдены пакеты|No applicable", output):
+            raise KitError(f"winget has no package with the id '{item['winget']}' (check it with 'winget search').")
         raise KitError(f"'winget download {item['winget']}' failed (exit code {result.returncode}). "
-                       "winget 1.6 or newer is required for 'winget download'.")
+                       "'winget download' needs winget 1.6 or newer.")
     urls = re.findall(r"https?://\S+?\.(?:msi|zip|exe)", result.stdout or "")
     order = {".msi": 0, ".zip": 1, ".exe": 2}
     return sorted(files, key=lambda p: (order[p.suffix.lower()], -p.stat().st_size))[0], (urls[-1] if urls else "")
@@ -619,10 +640,398 @@ def prepare_engine(name: str, item: dict, args) -> None:
     log(f"  ok  {name}: {kitlib.human_size(size)} -> converters\\{item['dest']}")
 
 
-@step("Conversion engines (LibreOffice, Inkscape, Calibre, Blender)")
+# ------------------------------------------------------------------ extra converter tools (APE, MPC, HEIC/HEIF, PostScript)
+_SIGN_CACHE: dict = {}
+
+
+def signing_config(args=None):
+    """Signing configuration from the environment (None = unsigned build). --no-sign switches it off."""
+    if args is not None and getattr(args, "no_sign", False):
+        return None
+    if "cfg" not in _SIGN_CACHE:
+        _SIGN_CACHE["cfg"] = signing.config_from_env()
+    cfg = _SIGN_CACHE["cfg"]
+    if cfg is None and args is not None and getattr(args, "require_sign", False):
+        raise KitError("--require-sign was given, but no certificate is configured. Set NOP_SIGN_PFX, NOP_SIGN_THUMBPRINT, "
+                       "NOP_SIGN_DLIB or NOP_SIGN_CMD (see README, 'Code signing').")
+    return cfg
+
+
+def inno_sign_arguments(cfg) -> tuple[list[str], list[str]]:
+    """ISCC arguments that make Inno Setup sign the installer AND the uninstaller itself (the self-copies that Setup
+    makes at start-up stay signed too): a define for the template and the sign tool command."""
+    if not cfg:
+        return [], []
+    return ["/DSignInstaller=1"], [f"/Snopsign={signing.inno_tool_command(cfg)}"]
+
+
+def sign_and_check(cfg, path: Path) -> str:
+    """Sign *path* and, on Windows, confirm that the signature is valid. Returns the publisher (or '')."""
+    signing.sign_file(cfg, path)
+    if os.name != "nt":
+        log(f"  {Path(path).name}: signed (the signature can only be checked on Windows)")
+        return ""
+    subject = signing.verify_signature(path, cfg.expect)
+    log(f"  {Path(path).name}: signature valid, publisher {subject}")
+    return subject
+
+
+def lock_tools() -> dict:
+    return kitlib.load_json(TOOLS_LOCK)
+
+
+def present_tools(converters: Path) -> list[tuple[str, dict]]:
+    """Tools of tools.lock.json whose program is really inside *converters* (a payload or engine folder)."""
+    return [(name, item) for name, item in lock_tools()["tools"].items()
+            if (Path(converters) / item["dest"] / item["tool"]).is_file()]
+
+
+def _tool_record(item: dict) -> Path:
+    return CACHE / "tools" / (item["file"] + ".sha256")
+
+
+def tool_pinned_sha256(item: dict) -> str:
+    """The SHA-256 a download must have: the pinned value, else the one recorded by an earlier build, else ''."""
+    if item.get("sha256"):
+        return item["sha256"]
+    record = _tool_record(item) if item.get("file") else None
+    return record.read_text(encoding="utf-8").split()[0] if record and record.is_file() else ""
+
+
+def _download_tool(name: str, item: dict, args) -> Path:
+    destination = CACHE / "tools" / item["file"]
+    if args.offline and not destination.is_file():
+        raise KitError(f"Offline mode: {item['file']} is missing from {destination.parent}.")
+    pinned = tool_pinned_sha256(item)
+    path = kitlib.download(item["url"], destination, pinned or None, item.get("size"),
+                           label=f"{name} {item['version']}", md5=item.get("md5"))
+    if not pinned:
+        digest = kitlib.sha256_file(path)
+        _tool_record(item).parent.mkdir(parents=True, exist_ok=True)
+        _tool_record(item).write_text(f"{digest} *{item['file']}\n", encoding="ascii")
+        log(f"  SHA-256 of the first download recorded: {digest}")
+        log(f"  (put it into config\\tools.lock.json as \"sha256\" to pin {name} for good)")
+    return path
+
+
+def _seven_zip_full() -> Path:
+    """Full 7-Zip (7z.exe + 7z.dll) from the official MSI, unpacked (not installed). 7zr.exe cannot open NSIS installers."""
+    target = WORK / "seven-zip-full"
+    found = next(target.rglob("7z.exe"), None) if target.is_dir() else None
+    if found:
+        return found
+    spec = lock_tools()["helpers"]["7zip_msi"]
+    msi = kitlib.download(spec["url"], CACHE / spec["file"], spec["sha256"], spec.get("size"), label=f"7-Zip {spec['version']} (MSI)")
+    _msi_unpack_with_retry(msi, target)
+    found = next(target.rglob("7z.exe"), None)
+    if not found:
+        raise KitError("7z.exe was not found after unpacking the 7-Zip MSI.")
+    return found
+
+
+def _seven_zr() -> Path:
+    spec = lock_components()["components"]["7zr"]
+    return kitlib.download(spec["url"], CACHE / spec["file"], spec["sha256"], spec.get("size"), label=f"7zr {spec['version']}")
+
+
+def unpack_tool_archive(name: str, item: dict, archive: Path) -> Path:
+    """Unpack *archive* without installing anything and return the folder that holds item['tool']."""
+    extracted = TOOLS_WORK / name
+    if extracted.exists():
+        kitlib.rmtree(extracted)
+    suffix = Path(archive).suffix.lower()
+    if suffix == ".zip":
+        kitlib.safe_extract_zip(archive, extracted)
+    elif suffix == ".msi":
+        _msi_unpack_with_retry(archive, extracted)
+    elif item.get("unpack") == "7z-full" or suffix == ".exe":
+        kitlib.extract_7z(_seven_zip_full(), archive, extracted)
+    elif suffix == ".7z":
+        kitlib.extract_7z(_seven_zr(), archive, extracted)
+    else:
+        raise KitError(f"Do not know how to unpack {Path(archive).name} without installing it.")
+    root = engine_root(extracted, item["tool"])
+    if root is None:
+        raise KitError(f"{item['tool']} was not found inside {Path(archive).name}; the package layout changed.")
+    return root
+
+
+def _tool_from_winget(name: str, item: dict) -> Path:
+    installer, _url = _winget_download(item, CACHE / "tools" / name)
+    digest = kitlib.sha256_file(installer)
+    log(f"  {installer.name}  sha256 {digest}  (winget checked it against the manifest)")
+    if installer.suffix.lower() in {".msi", ".exe"} and os.name == "nt" and item.get("signer_contains"):
+        try:
+            log("  signed by: " + kitlib.verify_authenticode(installer, item["signer_contains"]))
+        except KitError as exc:
+            log(f"  WARNING: {exc}")
+    return unpack_tool_archive(name, item, installer)
+
+
+def _manual_tool_root(name: str, item: dict) -> Path | None:
+    manual = CACHE / "tools" / name
+    return engine_root(manual, item["tool"]) if manual.is_dir() else None
+
+
+def prepare_tool(name: str, item: dict, args) -> bool:
+    """Put one tool into ENGINE_DIR\\<dest>. Returns False (after saying why) when it could not be prepared."""
+    target = ENGINE_DIR / item["dest"]
+    if (target / item["tool"]).is_file() and not args.clean:
+        log(f"  [ready] {item['title']}")
+        return True
+    log(f"  {item['title']}")
+    root = _manual_tool_root(name, item)
+    if root is not None:
+        log(f"  using the unpacked copy in {CACHE / 'tools' / name}")
+    if root is None and item.get("url"):
+        try:
+            root = unpack_tool_archive(name, item, _download_tool(name, item, args))
+        except KitError as exc:
+            log(f"  download route failed: {exc}")
+    if root is None and item.get("winget") and not args.offline:
+        try:
+            root = _tool_from_winget(name, item)
+        except KitError as exc:
+            log(f"  winget route failed: {exc}")
+    if root is None and item.get("installed"):
+        root = _engine_installed_copy(item)
+        if root:
+            log(f"  using the copy installed on this machine: {root}")
+    if root is None:
+        if item.get("manual_help"):
+            log("  What to do: " + item["manual_help"])
+        log(f"  {item['title']} could not be prepared; its formats will not be offered by this installer.")
+        return False
+    if os.name == "nt" and item.get("signer_contains") and not item.get("url") and not item.get("winget"):
+        try:  # installed or hand-unpacked copy: show who signed the program, if anyone
+            log("  signed by: " + kitlib.verify_authenticode(Path(root) / item["tool"], item["signer_contains"]))
+        except KitError as exc:
+            log(f"  note: {exc} Make sure the copy comes from the vendor's own download.")
+    if target.exists():
+        kitlib.rmtree(target)
+    shutil.copytree(root, target)
+    prune_engine(target, item.get("prune", []))
+    size = sum(p.stat().st_size for p in target.rglob("*") if p.is_file())
+    log(f"  ok  {name}: {kitlib.human_size(size)} -> converters\\{item['dest']}")
+    return True
+
+
+def fetch_tools(args) -> None:
+    spec = lock_tools()["tools"]
+    if getattr(args, "no_tools", False):
+        log("  extra tools skipped (--no-tools): no APE, MPC, HEIC/HEIF or PostScript output")
+        for item in spec.values():
+            if (ENGINE_DIR / item["dest"]).exists():
+                kitlib.rmtree(ENGINE_DIR / item["dest"])
+        return
+    ENGINE_DIR.mkdir(parents=True, exist_ok=True)
+    missing = [name for name, item in spec.items() if not prepare_tool(name, item, args)]
+    if missing:
+        text = ("Extra converter tools not prepared: " + ", ".join(missing)
+                + ". Their formats stay unavailable in the built installer. Fix: put the unpacked program into "
+                  "cache\\tools\\<name>, or install it on this PC, or see README (Extra converter tools).")
+        if getattr(args, "strict_tools", False):
+            raise KitError(text)
+        log("  WARNING: " + text)
+
+
+# ------------------------------------------------------------------ Blender extensions: 3DS and X3D/VRML2 export
+_BLENDER_PROBE = (
+    "import bpy, sys\n"
+    "names = sys.argv[sys.argv.index('--') + 1:]\n"
+    "missing = []\n"
+    "for name in names:\n"
+    "    group, _, op = name.partition('.')\n"
+    "    try:\n"
+    "        getattr(getattr(bpy.ops, group), op).get_rna_type()\n"
+    "    except Exception:\n"
+    "        missing.append(name)\n"
+    "print('NOP-MISSING:' + ','.join(missing))\n")
+
+
+def blender_missing_operators(blender: Path, operators: list[str]) -> list[str]:
+    """Which of the export operators the given Blender does not have (user preferences and extensions are loaded)."""
+    result = subprocess.run([str(blender), "--background", "--disable-autoexec", "--python-expr", _BLENDER_PROBE, "--", *operators],
+                            capture_output=True, text=True, errors="replace", timeout=300)
+    marker = [line for line in (result.stdout or "").splitlines() if line.startswith("NOP-MISSING:")]
+    if not marker:
+        raise KitError("Blender did not answer the operator check: " + " ".join(((result.stdout or "") + (result.stderr or "")).split())[-300:])
+    return [name for name in marker[-1].split(":", 1)[1].split(",") if name]
+
+
+_BLENDER_DIAG = (
+    "import bpy, sys, traceback, addon_utils\n"
+    "keys = sys.argv[sys.argv.index('--') + 1:]\n"
+    "def show(tag, values):\n"
+    "    print('NOP-DIAG-' + tag + ':' + ','.join(values))\n"
+    "show('VERSION', [bpy.app.version_string])\n"
+    "show('ENABLED', [m for m in bpy.context.preferences.addons.keys() if any(k in m.lower() for k in keys)])\n"
+    "found = [getattr(m, '__name__', '') for m in addon_utils.modules(refresh=True)\n"
+    "         if any(k in getattr(m, '__name__', '').lower() for k in keys)]\n"
+    "show('MODULES', found)\n"
+    "for name in found:\n"
+    "    if name.startswith('bl_ext.'):\n"
+    "        try:\n"
+    "            addon_utils.enable(name, default_set=True, persistent=True, handle_error=lambda e: traceback.print_exc())\n"
+    "        except Exception:\n"
+    "            traceback.print_exc()\n"
+    "ops = []\n"
+    "for group in ('import_scene', 'export_scene', 'assetkit'):\n"
+    "    for op in dir(getattr(bpy.ops, group)):\n"
+    "        if any(k in op.lower() for k in keys + ['max']):\n"
+    "            ops.append(group + '.' + op)\n"
+    "show('OPS', ops)\n"
+    "try:\n"
+    "    bpy.ops.wm.save_userpref()\n"
+    "except Exception:\n"
+    "    traceback.print_exc()\n")
+
+
+def diagnose_blender_extension(blender: Path, item: dict) -> list[str]:
+    """When an extension is installed but its export operator is still missing: report what Blender really has, try to
+    enable the extension (printing the error if that fails) and say which operators the extension registers."""
+    result = subprocess.run([str(blender), "--background", "--disable-autoexec", "--python-expr", _BLENDER_DIAG, "--", *item.get("keywords", [])],
+                            capture_output=True, text=True, errors="replace", timeout=300)
+    lines = ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines()
+    found = {}
+    for line in lines:
+        if line.startswith("NOP-DIAG-"):
+            tag, _, value = line[len("NOP-DIAG-"):].partition(":")
+            found[tag] = [v for v in value.split(",") if v]
+            log(f"    {tag.lower()}: {value or '(none)'}")
+    for line in lines:
+        if "Traceback" in line or "Error" in line or line.startswith("  File "):
+            log("    " + line.strip()[:200])
+    return found.get("OPS", [])
+
+
+def extension_missing(item: dict, missing: list[str]) -> bool:
+    """An extension is missing when NONE of its alternative export operators exists."""
+    return all(op in missing for op in item["operators"])
+
+
+def blender_extension_manifests(blender_dir: Path) -> list[dict]:
+    """Extensions installed inside the private Blender (id, version, name, license) from their manifests."""
+    import tomllib
+    found = []
+    for manifest in sorted((Path(blender_dir) / "portable" / "extensions").rglob("blender_manifest.toml")):
+        try:
+            data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        found.append({"id": data.get("id", ""), "version": data.get("version", ""), "name": data.get("name", ""),
+                      "license": ", ".join(data.get("license", [])) if isinstance(data.get("license"), list) else str(data.get("license", ""))})
+    return found
+
+
+def discover_extension_ids(blender: Path, item: dict) -> list[str]:
+    """Ask the official repository which id belongs to the extension: ids look like io_scene_3ds (contain an underscore),
+    the line that lists the extension also names it. Returns candidate ids (maybe none)."""
+    result = subprocess.run([str(blender), "--online-mode", "--command", "extension", "list", "-s"],
+                            capture_output=True, text=True, errors="replace", timeout=900)
+    text = (result.stdout or "") + "\n" + (result.stderr or "")
+    title = item["title"].casefold()
+    keys = [k.casefold() for k in item.get("keywords", [])]
+    found: list[str] = []
+    for line in text.splitlines():
+        folded = line.casefold()
+        if title in folded or any(k in folded for k in keys):
+            log("    repository line: " + line.strip()[:160])
+            for token in re.findall(r"[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+", line):
+                if token not in found and token not in item["ids"]:
+                    found.append(token)
+    return found
+
+
+def extension_package(item: dict, hand: Path, offline: bool) -> Path | None:
+    """The package file to install an extension from. Order: the pinned download of the lock (verified by SHA-256, reused from
+    the cache when it is already there), then any package the user put into *hand* that matches 'zip_glob'."""
+    if item.get("url") and item.get("file") and item.get("sha256"):
+        target = hand / item["file"]
+        try:
+            if target.is_file() and kitlib.sha256_file(target).lower() == item["sha256"].lower():
+                return target
+            if not offline:
+                return kitlib.download(item["url"], target, sha256=item["sha256"], size=item.get("size"), label=item["file"])
+        except KitError as exc:
+            log(f"  {item['title']}: pinned download failed: {str(exc).splitlines()[0]}")
+    if hand.is_dir():
+        return next(iter(sorted(hand.glob(item["zip_glob"]))), None)
+    return None
+
+
+def install_blender_extensions(args) -> None:
+    """Install the 3DS, X3D/VRML2 and COLLADA (DAE) extensions into the private Blender (portable mode). Never fatal by itself."""
+    spec = lock_tools().get("blender_extensions")
+    folder = ENGINE_DIR / "blender"
+    blender = folder / "blender.exe"
+    if not spec or getattr(args, "no_tools", False) or not blender.is_file():
+        return
+    log("  Blender extensions (3DS, X3D/VRML2, COLLADA DAE)")
+    items = spec["items"]
+    every_operator = sorted({op for item in items.values() for op in item["operators"]})
+    (folder / "portable").mkdir(exist_ok=True)       # portable mode: the extensions live inside this Blender copy
+    missing = blender_missing_operators(blender, every_operator)
+    pending = {name: item for name, item in items.items() if extension_missing(item, missing)}
+    if not pending:
+        log("  [ready] all export operators are available")
+        return
+    hand = CACHE / "tools" / "blender-extensions"
+    for name, item in pending.items():
+        package = extension_package(item, hand, args.offline)
+        try:
+            if package:
+                log(f"  installing {item['title']} from {package.name}  sha256 {kitlib.sha256_file(package)}")
+                kitlib.run([str(blender), "--command", "extension", "install-file", "-r", spec["repo"], "-e", str(package)], timeout=600)
+            elif not args.offline:
+                log(f"  installing {item['title']} from the official extension repository")
+                online = [str(blender), "--online-mode", "--command", "extension", "install", "-s", "-e"]
+                failure = None
+                for extension_id in item["ids"]:          # one id at a time: a single unknown id would fail the whole command
+                    try:
+                        kitlib.run([*online, extension_id], timeout=900)
+                        failure = None
+                        break
+                    except KitError as exc:
+                        failure = exc
+                if failure is not None:
+                    candidates = discover_extension_ids(blender, item)
+                    if not candidates:
+                        raise failure
+                    log(f"  trying the id from the repository listing: {candidates[0]}")
+                    kitlib.run([*online, candidates[0]], timeout=900)
+            else:
+                log(f"  {item['title']}: offline and no package in {hand}")
+        except KitError as exc:
+            log(f"  {item['title']} could not be installed: {str(exc).splitlines()[0]}")
+    still = blender_missing_operators(blender, every_operator)
+    for name, item in items.items():
+        if extension_missing(item, still) and any(e["id"] and any(k in e["id"] for k in item.get("keywords", ["?"])) for e in blender_extension_manifests(folder)):
+            # installed, yet no export operator: show why instead of guessing
+            log(f"  {item['title']} is installed but Blender offers none of {', '.join(item['operators'])}; asking Blender what it has")
+            try:
+                registered = diagnose_blender_extension(blender, item)
+                still = blender_missing_operators(blender, every_operator)
+                if not extension_missing(item, still):
+                    log(f"  ok  {item['title']}: the extension had to be enabled once, now an export operator is available")
+                elif registered:
+                    log(f"  NOTE: Blender registers {', '.join(registered)}; NOP looks for {', '.join(item['operators'])}. Send this log so that NOP can be adapted.")
+            except (KitError, OSError, subprocess.SubprocessError) as exc:
+                log(f"  diagnostics failed: {exc}")
+    for name, item in items.items():
+        if extension_missing(item, still):
+            log(f"  WARNING: {item['title']} is not available ({', '.join('.' + f for f in item['formats'])} export stays off). "
+                f"Download its package from {item['page']} (the Download button, or the windows-x64 file of the release), put the .zip into {hand} and run step 5 again.")
+        else:
+            log(f"  ok  {item['title']}: export operator available")
+    for entry in blender_extension_manifests(folder):
+        log(f"  installed extension {entry['id']} {entry['version']} ({entry['license']})")
+
+
+@step("Conversion engines (LibreOffice, Inkscape, Calibre, Blender) and extra converter tools")
 def fetch_engines(args):
     if args.no_engines:
-        log("  skipped (--no-engines): the installer will not contain document/vector/e-book/3D conversion")
+        log("  skipped (--no-engines): the installer will not contain document/vector/e-book/3D conversion or the extra tools")
         if ENGINE_DIR.exists():
             kitlib.rmtree(ENGINE_DIR)
         return
@@ -630,6 +1039,13 @@ def fetch_engines(args):
     ENGINE_DIR.mkdir(parents=True, exist_ok=True)
     for name, item in spec.items():
         prepare_engine(name, item, args)
+    fetch_tools(args)
+    try:
+        install_blender_extensions(args)
+    except (KitError, OSError, subprocess.SubprocessError) as exc:
+        log(f"  WARNING: Blender extensions were not installed: {exc}")
+        if getattr(args, "strict_tools", False):
+            raise
 
 
 @step("Freeze NOP with PyInstaller")
@@ -646,6 +1062,11 @@ def freeze(args):
                 "--distpath", str(PYI_DIST), "--workpath", str(PYI_WORK), str(WORK / "NOP.spec")], cwd=WORK)
     if not (PYI_DIST / "NOP" / "NOP.exe").is_file():
         raise KitError("PyInstaller finished without producing NOP.exe.")
+    cfg = signing_config(args)
+    if cfg:
+        sign_and_check(cfg, PYI_DIST / "NOP" / "NOP.exe")      # the installed program itself is signed too
+    else:
+        log("  NOP.exe is not signed (no certificate configured; see README, 'Code signing')")
 
 
 @step("Assemble the payload")
@@ -673,6 +1094,76 @@ def assemble(args):
         "if errorlevel 1 (echo CHECK FAILED) else (echo CHECK PASSED)\r\ntype \"%REPORT%\"\r\npause\r\n", encoding="ascii")
     size = sum(p.stat().st_size for p in PAYLOAD.rglob("*") if p.is_file())
     log(f"  payload: {kitlib.human_size(size)}")
+
+
+def _tiny_wav(path: Path, rate: int = 44100, seconds: int = 1) -> Path:
+    import math
+    import struct
+    import wave
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(2)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"".join(struct.pack("<hh", int(9000 * math.sin(i / 17)), int(9000 * math.sin(i / 23)))
+                                    for i in range(rate * seconds)))
+    return path
+
+
+def _tiny_png(path: Path, width: int = 48, height: int = 32) -> Path:
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\x00" + b"".join(bytes(((x * 5) % 256, (y * 7) % 256, 160)) for x in range(width)) for y in range(height))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return path
+
+
+def _tiny_pdf(path: Path) -> Path:
+    stream = b"BT /F1 18 Tf 20 40 Td (NOP test) Tj ET"
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+               b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+               b"<</Length %d>>\nstream\n" % len(stream) + stream + b"\nendstream",
+               b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    start = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += f"trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n".encode()
+    path.write_bytes(bytes(out))
+    return path
+
+
+def tool_selftest(name: str, exe: Path, folder: Path) -> str:
+    """Run one extra tool on a tiny generated input and check the output signature. Raises KitError on failure."""
+    folder = Path(folder)
+    if name == "ghostscript":
+        source, out = _tiny_pdf(folder / "t.pdf"), folder / "t.ps"
+        command, magic = [str(exe), "-dBATCH", "-dNOPAUSE", "-dSAFER", "-sDEVICE=ps2write", f"-sOutputFile={out}", str(source)], b"%!PS"
+    elif name == "libheif":
+        source, out = _tiny_png(folder / "t.png"), folder / "t.heic"
+        command, magic = [str(exe), str(source), "-o", str(out), "-q", "80"], b"ftyp"
+    elif name == "musepack":
+        source, out = _tiny_wav(folder / "t.wav"), folder / "t.mpc"
+        command, magic = [str(exe), "--quality", "5", str(source), str(out)], b"MPCK"
+    elif name == "monkeysaudio":
+        source, out = _tiny_wav(folder / "t.wav"), folder / "t.ape"
+        command, magic = [str(exe), str(source), str(out), "-c2000"], b"MAC "
+    else:
+        raise KitError(f"No self-test is defined for the tool '{name}'.")
+    result = subprocess.run(command, cwd=str(folder), capture_output=True, text=True, errors="replace", timeout=300)
+    head = out.read_bytes()[:16] if out.is_file() else b""
+    if result.returncode != 0 or magic not in head:
+        detail = (result.stderr or result.stdout or "").strip().replace("\n", " ")[-300:]
+        raise KitError(f"{name} did not produce a valid file (exit code {result.returncode}). {detail}")
+    return f"{out.name} {out.stat().st_size} bytes"
 
 
 def _isolated_env(folder: Path) -> dict:
@@ -716,6 +1207,23 @@ def verify_payload(args):
             raise KitError("The frozen NOP started fine in the isolated test but FAILED in the normal environment "
                            f"(exit code {normal.returncode}). Check PYTHONPATH/PYTHONHOME and stray folders named 'backports'.")
         log("  ok   start in the normal environment")
+        payload_blender = PAYLOAD / "converters" / "blender" / "blender.exe"
+        extension_spec = lock_tools().get("blender_extensions")
+        if extension_spec and payload_blender.is_file() and (payload_blender.parent / "portable").is_dir():
+            try:
+                wanted = sorted({op for item in extension_spec["items"].values() for op in item["operators"]})
+                absent = blender_missing_operators(payload_blender, wanted)
+                lacking = [item["title"] for item in extension_spec["items"].values() if extension_missing(item, absent)]
+                log("  ok   Blender 3DS, X3D/VRML2 and COLLADA (DAE) export available" if not lacking else
+                    f"  WARNING: Blender export missing for: {', '.join(lacking)} (the extensions are not installed or not enabled)")
+            except (KitError, OSError, subprocess.SubprocessError) as exc:
+                log(f"  WARNING: Blender extension check failed: {exc}")
+        for tool_name, tool_item in present_tools(PAYLOAD / "converters"):
+            try:
+                log(f"  ok   {tool_item['title']}: " + tool_selftest(tool_name, PAYLOAD / "converters" / tool_item["dest"] / tool_item["tool"], folder))
+            except (KitError, OSError, subprocess.SubprocessError) as exc:
+                raise KitError(f"The bundled tool {tool_item['title']} failed its test: {exc}\n"
+                               "  Build without it by removing its entry from config\\tools.lock.json, or with --no-tools.") from None
         warm = subprocess.run([str(PAYLOAD / "NOP.exe"), "--nop-warm-capabilities"], env=env, timeout=600)
         cache = folder / "YamiFM" / "capabilities.json"
         if warm.returncode != 0 or not cache.is_file():
@@ -978,6 +1486,12 @@ def engine_size_defines(converters: Path) -> list[str]:
     for name in names:
         size = sum(f.stat().st_size for f in (converters / name).rglob("*") if f.is_file())
         defines.append(f"/DEngineMB_{name}={max(1, round(size / (1024 * 1024)))}")
+    # Extra tools are optional: a tool that is not in the payload gets size 0 and appears disabled in the installer.
+    for name, item in lock_tools()["tools"].items():
+        folder = converters / item["dest"]
+        present = (folder / item["tool"]).is_file()
+        size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file()) if present else 0
+        defines.append(f"/DEngineMB_{item['dest']}={max(1, round(size / (1024 * 1024))) if present else 0}")
     return defines
 
 
@@ -1005,8 +1519,12 @@ def compile_installer(args):
     defines += [f"/DApoInstaller={apo}", f"/DApoFile={apo_spec['file']}", f"/DApoVersion={apo_spec['version']}"]
     target = DIST / "NOP_Setup.exe"
     target.unlink(missing_ok=True)
+    cfg = signing_config(args)
+    sign_defines, sign_args = inno_sign_arguments(cfg)
+    defines += sign_defines
     try:
-        kitlib.run([str(iscc), "/Qp", *defines, str(script)], cwd=ART, timeout=14400)
+        kitlib.run([str(iscc), "/Qp", *defines, *sign_args, str(script)], cwd=ART, timeout=14400,
+                   secrets=cfg.secrets if cfg else None)
     except KitError as exc:
         hint = ""
         if "2 GB" in str(exc) or "4 GB" in str(exc) or "size" in str(exc).lower():
@@ -1015,9 +1533,12 @@ def compile_installer(args):
         raise KitError(str(exc) + hint) from None
     if not target.is_file():
         raise KitError("ISCC finished without producing NOP_Setup.exe.")
-    sign = os.environ.get("NOP_SIGN_CMD")
-    if sign:
-        kitlib.run(["cmd", "/C", sign.replace("$f", f'"{target}"')])
+    if cfg:
+        _SIGN_CACHE["installer_subject"] = signing.verify_signature(target, cfg.expect) if os.name == "nt" else ""
+        log("  NOP_Setup.exe signature valid, publisher " + _SIGN_CACHE["installer_subject"] if os.name == "nt"
+            else "  NOP_Setup.exe was signed by Inno Setup (the signature can only be checked on Windows)")
+    else:
+        log("  NOP_Setup.exe is NOT signed: Windows SmartScreen will warn about an unknown publisher (README, 'Code signing')")
     digest = kitlib.sha256_file(target)
     (DIST / "NOP_Setup.exe.sha256").write_text(f"{digest} *NOP_Setup.exe\n", encoding="ascii")
     log(f"  NOP_Setup.exe  {kitlib.human_size(target.stat().st_size)}  sha256 {digest}")
@@ -1039,6 +1560,10 @@ def verify_install(args):
                     f"/DIR={target}", f"/LOG={log_file}"], env=env, timeout=1800)
         if not (target / "NOP.exe").is_file():
             raise KitError(f"The silent install did not create NOP.exe (log: {log_file}).")
+        cfg = signing_config(args)
+        if cfg and os.name == "nt":
+            for name in ("NOP.exe",) + tuple(p.name for p in target.glob("unins*.exe")):
+                log(f"  {name}: signed by {signing.verify_signature(target / name, cfg.expect)}")
         cache = folder / "profile" / "YamiFM" / "capabilities.json"
         report = folder / "post-install.json"
         subprocess.run([str(target / "NOP.exe"), "--nop-selftest", str(report)], env=env, timeout=600)
@@ -1072,10 +1597,15 @@ def report(args):
         "setup_sha256": kitlib.sha256_file(setup) if setup.is_file() else None,
         "setup_size": setup.stat().st_size if setup.is_file() else None,
         "components": report_components(lock),
+        "signing": ({"signed": True, "publisher": _SIGN_CACHE.get("installer_subject") or None}
+                    if signing_config(args) else {"signed": False}),
+        "blender_extensions": blender_extension_manifests(ENGINE_DIR / "blender") if (ENGINE_DIR / "blender").is_dir() else [],
+        "converter_tools": {name: {"version": item["version"], "sha256": tool_pinned_sha256(item) or None, "pinned": bool(item.get("sha256"))}
+                            for name, item in present_tools(PAYLOAD / "converters")} if (PAYLOAD / "converters").is_dir() else {},
         "requirements_lock_sha256": kitlib.sha256_file(CONFIG / "requirements.lock"),
         "payload_selftest": json.loads((WORK / "selftest-payload.json").read_text(encoding="utf-8"))
         if (WORK / "selftest-payload.json").is_file() else "skipped",
-        "unverified_by_this_kit": ["Windows 10 LTSC 2019 / other Windows versions (build machine only)", "code signing (unsigned unless NOP_SIGN_CMD is set)"],
+        "unverified_by_this_kit": ["Windows 10 LTSC 2019 / other Windows versions (build machine only)", "code signing (needs your certificate; unsigned unless NOP_SIGN_PFX / NOP_SIGN_THUMBPRINT / NOP_SIGN_DLIB / NOP_SIGN_CMD is set)"],
     }
     (DIST / "BUILD_REPORT.json").write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
     log(json.dumps({k: info[k] for k in ("app_version", "setup_sha256", "setup_size")}, indent=2))
@@ -1087,8 +1617,12 @@ def main(argv=None) -> int:
     parser.add_argument("--skip-verify", action="store_true", help="skip the self-test of the frozen app (not recommended)")
     parser.add_argument("--verify-install", action="store_true", help="also install, test and uninstall silently (test machines only)")
     parser.add_argument("--no-engines", action="store_true", help="do not bundle LibreOffice/Inkscape/Calibre/Blender (smaller installer, no document/vector/e-book/3D conversion)")
+    parser.add_argument("--no-tools", action="store_true", help="do not bundle the extra tools (Ghostscript, libheif, Musepack, Monkey's Audio)")
+    parser.add_argument("--strict-tools", action="store_true", help="fail the build when an extra tool cannot be prepared (default: warn and continue without it)")
+    parser.add_argument("--no-sign", action="store_true", help="do not sign even when a certificate is configured in the environment")
+    parser.add_argument("--require-sign", action="store_true", help="fail the build when no signing certificate is configured (for release builds)")
     parser.add_argument("--clean", action="store_true", help="rebuild everything, ignoring markers")
-    parser.add_argument("--source", help="path to your own (modified) NOP .py file; default: source\\NOP_1_3.py")
+    parser.add_argument("--source", help="path to your own (modified) NOP .py file; default: source\\NOP_1_4.py")
     parser.add_argument("--only", help="run a single step by number (see --list)")
     parser.add_argument("--from-step", type=int, help="resume: run this step and all following ones (earlier results in .build are reused)")
     parser.add_argument("--list", action="store_true", help="list the steps and exit")
